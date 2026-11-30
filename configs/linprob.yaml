@@ -1,0 +1,41 @@
+# Official Linear Probing config on 100% nuScenes-trainval (frozen WaffleIron-48-256)
+dataset:
+  version: "v1.0-trainval"
+  split: "100pct"
+  dataroot: null
+
+model:
+  in_channels: 5
+  channels: 256
+  depth: 48
+  num_classes: 16
+  fov_min: [-50.0, -50.0, -5.0]
+  fov_max: [50.0, 50.0, 5.0]
+  resolution: 0.6
+  drop_path_prob: 0.0  # Official ScaLR WI_768_linprob.yaml uses drop_path: 0.0
+  layer_norm: false
+  mask_out_of_fov: false
+  k_neighbors: 16
+
+train:
+  mode: "linear_probe"
+  epochs: 20
+  val_every: 5
+  warmup_epochs: 2
+  lr: 1.0e-3
+  lr_min: 1.0e-5
+  weight_decay: 3.0e-3
+  batch_size: 2
+  grad_accum_steps: 2
+  max_points: 20000
+  cache_in_ram: false
+  precompute_knn: true
+  num_workers: 4
+  amp: true
+  grad_clip: 1.0
+  seed: 42
+
+logging:
+  output_root: "outputs"
+  wandb_project: "MuseLiDAR"
+  wandb_mode: "online"

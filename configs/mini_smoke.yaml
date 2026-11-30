@@ -1,0 +1,40 @@
+# Fast smoke test & v1.0-mini debugging config (WaffleIron-12-64: 134,052 params)
+dataset:
+  version: "v1.0-mini"
+  split: "mini"
+  dataroot: null  # Auto-resolves /ssd_scratch/$USER/datasets/nuscenes or /scratch/$USER/datasets/nuscenes
+
+model:
+  in_channels: 5
+  channels: 64
+  depth: 12
+  num_classes: 16
+  fov_min: [-50.0, -50.0, -5.0]
+  fov_max: [50.0, 50.0, 5.0]
+  resolution: 0.6
+  drop_path_prob: 0.0
+  layer_norm: false
+  mask_out_of_fov: false
+  k_neighbors: 16
+
+train:
+  mode: "finetune"
+  epochs: 30
+  warmup_epochs: 4
+  lr: 1.0e-3
+  lr_min: 1.0e-5
+  weight_decay: 3.0e-3
+  batch_size: 1
+  grad_accum_steps: 4
+  max_points: null
+  cache_in_ram: true
+  precompute_knn: true
+  num_workers: 0
+  amp: true
+  grad_clip: 1.0
+  seed: 42
+
+logging:
+  output_root: "outputs"
+  wandb_project: "MuseLiDAR"
+  wandb_mode: "online"

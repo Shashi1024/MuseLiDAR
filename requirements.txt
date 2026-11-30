@@ -1,0 +1,16 @@
+--extra-index-url https://download.pytorch.org/whl/cu121
+torch==2.4.1+cu121
+torchvision==0.19.1+cu121
+numpy==1.26.4
+scipy==1.15.3
+nuscenes-devkit==1.2.0
+pyquaternion==0.9.9
+opencv-python-headless==4.11.0.86
+scikit-learn==1.7.2
+scikit-image==0.25.2
+matplotlib==3.10.9
+pillow==12.3.0
+pyyaml==6.0.4
+wandb==0.31.2
+psutil==7.2.2
+tqdm==4.70.1

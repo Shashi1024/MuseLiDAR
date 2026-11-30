@@ -1,0 +1,44 @@
+# Official BEVContrast 3D Pre-Training on nuScenes pretrain split (600 train / 100 val scenes)
+dataset:
+  version: "v1.0-trainval"
+  split: "pretrain"
+  dataroot: null
+
+model:
+  in_channels: 5
+  channels: 256
+  depth: 48
+  num_classes: 16
+  fov_min: [-50.0, -50.0, -5.0]
+  fov_max: [50.0, 50.0, 5.0]
+  resolution: 0.6
+  drop_path_prob: 0.2
+  layer_norm: false
+  mask_out_of_fov: false
+  k_neighbors: 16
+
+bevcontrast:
+  proj_dim: 64
+  tau: 0.07
+  max_cells: 1024
+  bev_res: 0.6
+  drop_rate: 0.15
+  wedge_deg: 70.0
+  jitter_std: 0.01
+  max_points: 20000
+
+train:
+  epochs: 15   # Matched 15-epoch SSL parity budget across BEVContrast / ScaLR / MuseLiDAR
+  warmup_epochs: 2
+  lr: 1.0e-3
+  lr_min: 1.0e-5
+  weight_decay: 1.0e-4
+  grad_accum_steps: 4
+  amp: true
+  grad_clip: 5.0
+  seed: 42
+
+logging:
+  output_root: "outputs"
+  wandb_project: "MuseLiDAR"
+  wandb_mode: "online"
