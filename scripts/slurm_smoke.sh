@@ -3,7 +3,7 @@
 #SBATCH --account=research
 #SBATCH --qos=medium
 #SBATCH --partition=u22
-#SBATCH --exclude=gnode069,gnode076
+#SBATCH --exclude=gnode066,gnode069,gnode076,gnode092
 #SBATCH --gres=gpu:1
 #SBATCH --cpus-per-task=10
 #SBATCH --mem-per-cpu=2G

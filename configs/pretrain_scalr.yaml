@@ -1,0 +1,44 @@
+# Official ScaLR 2D-to-3D Distillation on nuScenes pretrain split (600 train / 100 val scenes)
+method: "scalr"
+
+dataset:
+  version: "v1.0-trainval"
+  split: "pretrain"
+  dataroot: null
+
+model:
+  in_channels: 5
+  channels: 256
+  depth: 48
+  num_classes: 16
+  fov_min: [-50.0, -50.0, -5.0]
+  fov_max: [50.0, 50.0, 5.0]
+  resolution: 0.6
+  drop_path_prob: 0.2
+  layer_norm: true   # Official ScaLR Pillar 2: LayerNorm prevents BN shift under 2D->3D distillation
+  mask_out_of_fov: false
+  k_neighbors: 16
+
+scalr:
+  teacher_name: "dinov2_vitb14"
+  img_size: [448, 798]   # 32*14 x 57*14 preserving nuScenes 900x1600 16:9 aspect ratio
+  max_points: 20000
+  augment_3d: true
+  min_dist: 1.0
+  margin: 1
+
+train:
+  epochs: 15   # Matched 15-epoch SSL parity budget across BEVContrast / ScaLR / MuseLiDAR
+  warmup_epochs: 2
+  lr: 2.0e-3   # Official ScaLR WarmupCosine LR
+  lr_min: 1.0e-5
+  weight_decay: 3.0e-2
+  grad_accum_steps: 4
+  amp: true
+  grad_clip: 5.0
+  seed: 42
+
+logging:
+  output_root: "outputs"
+  wandb_project: "MuseLiDAR"
+  wandb_mode: "online"

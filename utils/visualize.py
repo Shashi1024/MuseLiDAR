@@ -201,8 +201,13 @@ def plot_ssl_pretrain_report(
     save_path: str,
     title: str = "BEVContrast Self-Supervised Pre-Training",
     lim: float = 35.0,
+    loss_label: str = "InfoNCE Loss",
+    metric_key: str = "top1_acc",
+    metric_label: str = "Top-1 BEV Tile Match Acc (%)",
+    metric_legend: str = "Top-1 Tile Acc (%)",
+    after_label: str = "After BEVContrast SSL",
 ):
-    """Plots SSL InfoNCE loss/top1-acc curve alongside Before vs After PCA BEV features."""
+    """Plots SSL pre-training loss/metric curve alongside Before vs After PCA BEV features."""
     os.makedirs(os.path.dirname(save_path) or ".", exist_ok=True)
     rgb_before, var_before = feats_to_pca_rgb(feats_before)
     rgb_after, var_after = feats_to_pca_rgb(feats_after)
@@ -212,15 +217,16 @@ def plot_ssl_pretrain_report(
 
     epochs = np.arange(1, len(history["loss"]) + 1)
     ax1 = axes[0]
-    ax1.plot(epochs, history["loss"], marker="o", color="#e63946", lw=2.2, label="InfoNCE Loss")
+    ax1.plot(epochs, history["loss"], marker="o", color="#e63946", lw=2.2, label=loss_label)
     ax1.set_xlabel("Pre-Training Epoch")
-    ax1.set_ylabel("InfoNCE Loss", color="#e63946")
+    ax1.set_ylabel(loss_label, color="#e63946")
     ax1.grid(alpha=0.3)
 
     ax1_twin = ax1.twinx()
-    acc_pct = [a * 100.0 for a in history["top1_acc"]]
-    ax1_twin.plot(epochs, acc_pct, marker="s", color="#2a9d8f", lw=2.2, label="Top-1 Tile Acc (%)")
-    ax1_twin.set_ylabel("Top-1 BEV Tile Match Acc (%)", color="#2a9d8f")
+    metric_vals = history.get(metric_key, history.get("top1_acc", []))
+    acc_pct = [a * 100.0 for a in metric_vals]
+    ax1_twin.plot(epochs, acc_pct, marker="s", color="#2a9d8f", lw=2.2, label=metric_legend)
+    ax1_twin.set_ylabel(metric_label, color="#2a9d8f")
     ax1_twin.set_ylim(0, 105)
     lines1, labels1 = ax1.get_legend_handles_labels()
     lines2, labels2 = ax1_twin.get_legend_handles_labels()
@@ -229,7 +235,7 @@ def plot_ssl_pretrain_report(
 
     for ax, rgb, sub in [
         (axes[1], rgb_before, f"Before Pre-Training (PCA Var: {var_before*100:.1f}%)"),
-        (axes[2], rgb_after, f"After BEVContrast SSL (PCA Var: {var_after*100:.1f}%)"),
+        (axes[2], rgb_after, f"{after_label} (PCA Var: {var_after*100:.1f}%)"),
     ]:
         ax.set_facecolor("#0d1117")
         ax.scatter(val_xyz[:, 0], val_xyz[:, 1], c=rgb, s=1.2, alpha=0.9)

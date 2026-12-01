@@ -20,10 +20,11 @@ def require_cuda_device(device: torch.device, allow_cpu: bool = False):
 
 
 def cli_cuda_preflight() -> int:
-    """SLURM preflight check: logs CUDA device count and exits non-zero if unavailable."""
+    """SLURM preflight check: logs CUDA device count/name and exits non-zero if unavailable."""
     avail = torch.cuda.is_available()
     count = torch.cuda.device_count() if avail else 0
-    print(f"[CUDA Check] host={socket.gethostname()} available={avail} count={count}", flush=True)
+    gpu_name = torch.cuda.get_device_name(0) if (avail and count >= 1) else "NONE"
+    print(f"[CUDA Check] host={socket.gethostname()} available={avail} count={count} gpu={gpu_name}", flush=True)
     if not avail or count < 1:
         sys.stderr.write(
             f"ERROR: No working CUDA GPU detected by PyTorch on {socket.gethostname()} "

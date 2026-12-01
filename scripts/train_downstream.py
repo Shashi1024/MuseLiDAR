@@ -183,34 +183,65 @@ def build_warmup_cosine_scheduler(
     return torch.optim.lr_scheduler.LambdaLR(optimizer, lr_lambda=lr_lambda)
 
 
-def load_pretrained_backbone(model: WaffleIron, ckpt_path: str, load_head: bool = False):
-    """Loads pretrained embed/backbone weights into WaffleIron (supports SLidR/ScaLR/BEVContrast ckpts)."""
-    if not os.path.isfile(ckpt_path):
-        raise FileNotFoundError(f"Pretrained checkpoint not found: {ckpt_path}")
-    ckpt = torch.load(ckpt_path, map_location="cpu", weights_only=False)
+def _extract_state_dict(ckpt):
     if isinstance(ckpt, dict):
-        state_dict = (
+        return (
             ckpt.get("model_state_dict")
             or ckpt.get("state_dict")
             or ckpt.get("model")
             or ckpt
         )
-    else:
-        state_dict = ckpt
+    return ckpt
+
+
+def inspect_pretrained_layer_norm(ckpt_path: str):
+    """Detects whether a pretrained WaffleIron checkpoint was built with layer_norm=True."""
+    if not os.path.isfile(ckpt_path):
+        raise FileNotFoundError(f"Pretrained checkpoint not found: {ckpt_path}")
+    ckpt = torch.load(ckpt_path, map_location="cpu", weights_only=False)
+    if isinstance(ckpt, dict):
+        cfg_ln = ckpt.get("config", {}).get("model", {}).get("layer_norm")
+        if cfg_ln is not None:
+            return bool(cfg_ln)
+    state_dict = _extract_state_dict(ckpt)
+    keys = list(state_dict.keys())
+    if any(".norm.ln." in k for k in keys):
+        return True
+    if any(".norm.running_mean" in k for k in keys):
+        return False
+    return None
+
+
+def load_pretrained_backbone(model: WaffleIron, ckpt_path: str, load_head: bool = False):
+    """Loads pretrained embed/backbone weights into WaffleIron (supports SLidR/ScaLR/BEVContrast ckpts)."""
+    if not os.path.isfile(ckpt_path):
+        raise FileNotFoundError(f"Pretrained checkpoint not found: {ckpt_path}")
+    ckpt = torch.load(ckpt_path, map_location="cpu", weights_only=False)
+    state_dict = _extract_state_dict(ckpt)
 
     cleaned = {}
     for k, v in state_dict.items():
         key = k.removeprefix("module.")
+        if key.startswith(("proj_head.", "head.")):
+            continue
         if not load_head and key.startswith("classif."):
             continue
         cleaned[key] = v
 
     incompatible = model.load_state_dict(cleaned, strict=False)
+    missing = [k for k in incompatible.missing_keys if (load_head or not k.startswith("classif."))]
+    unexpected = list(incompatible.unexpected_keys)
     print(
         f"[Pretrained] Loaded from {ckpt_path} | "
-        f"missing={list(incompatible.missing_keys)} | unexpected={list(incompatible.unexpected_keys)}",
+        f"missing={list(incompatible.missing_keys)} | unexpected={unexpected}",
         flush=True,
     )
+    if missing or unexpected:
+        raise RuntimeError(
+            f"Backbone state_dict mismatch loading {ckpt_path}: "
+            f"missing={missing[:8]} (total {len(missing)}), "
+            f"unexpected={unexpected[:8]} (total {len(unexpected)})"
+        )
     return incompatible
 
 
@@ -590,6 +621,23 @@ def main():
             pin_memory=(device.type == "cuda"),
             collate_fn=collate_lidar_batch,
         )
+
+        if args.pretrained_ckpt:
+            ckpt_ln = inspect_pretrained_layer_norm(args.pretrained_ckpt)
+            cfg_ln = bool(m_cfg.get("layer_norm", False))
+            if ckpt_ln is not None and ckpt_ln != cfg_ln:
+                if args.layer_norm is None:
+                    m_cfg["layer_norm"] = ckpt_ln
+                    if is_main:
+                        print(
+                            f"[Pretrained] Auto-matched model.layer_norm={ckpt_ln} from {args.pretrained_ckpt}",
+                            flush=True,
+                        )
+                else:
+                    raise ValueError(
+                        f"Checkpoint {args.pretrained_ckpt} uses layer_norm={ckpt_ln}, "
+                        f"conflicting with explicit --layer_norm ({cfg_ln})."
+                    )
 
         raw_model = build_model(m_cfg).to(device)
         if version == "v1.0-trainval" and not args.smoke_test:

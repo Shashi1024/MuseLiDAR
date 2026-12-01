@@ -3,7 +3,7 @@
 #SBATCH --account=research
 #SBATCH --qos=medium
 #SBATCH --partition=u22
-#SBATCH --exclude=gnode001,gnode002,gnode003,gnode004,gnode005,gnode006,gnode007,gnode008,gnode011,gnode012,gnode017,gnode020,gnode021,gnode022,gnode023,gnode025,gnode026,gnode027,gnode028,gnode029,gnode031,gnode033,gnode034,gnode035,gnode036,gnode038,gnode040,gnode041,gnode042,gnode069,gnode076
+#SBATCH --exclude=gnode001,gnode002,gnode003,gnode004,gnode005,gnode006,gnode007,gnode008,gnode011,gnode012,gnode017,gnode020,gnode021,gnode022,gnode023,gnode025,gnode026,gnode027,gnode028,gnode029,gnode031,gnode033,gnode034,gnode035,gnode036,gnode038,gnode040,gnode041,gnode042,gnode066,gnode069,gnode076,gnode092
 #SBATCH --gres=gpu:1
 #SBATCH --cpus-per-task=10
 #SBATCH --mem-per-cpu=3000M
@@ -54,7 +54,7 @@ bash "$REPO_ROOT/scripts/stage_nuscenes.sh" "$DATA_DIR"
 export MUSELIDAR_DATA_ROOT="$DATA_DIR"
 echo "[Run] Pretraining config=$CONFIG_PATH on $(hostname) (GPUs=$NPROC) with dataroot=$DATA_DIR"
 if [ "$NPROC" -gt 1 ]; then
-    torchrun --standalone --nproc_per_node="$NPROC" scripts/pretrain_3d.py --method bevcontrast --config "$CONFIG_PATH" --dataroot "$DATA_DIR" "$@"
+    torchrun --standalone --nproc_per_node="$NPROC" scripts/pretrain_3d.py --config "$CONFIG_PATH" --dataroot "$DATA_DIR" "$@"
 else
-    python -u scripts/pretrain_3d.py --method bevcontrast --config "$CONFIG_PATH" --dataroot "$DATA_DIR" "$@"
+    python -u scripts/pretrain_3d.py --config "$CONFIG_PATH" --dataroot "$DATA_DIR" "$@"
 fi
