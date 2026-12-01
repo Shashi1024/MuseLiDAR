@@ -3,7 +3,7 @@
 #SBATCH --account=research
 #SBATCH --qos=medium
 #SBATCH --partition=u22
-#SBATCH --exclude=gnode001,gnode002,gnode003,gnode004,gnode005,gnode006,gnode007,gnode008,gnode011,gnode012,gnode017,gnode020,gnode021,gnode022,gnode023,gnode025,gnode026,gnode027,gnode028,gnode029,gnode031,gnode033,gnode034,gnode035,gnode036,gnode038,gnode040,gnode041,gnode042,gnode069
+#SBATCH --exclude=gnode001,gnode002,gnode003,gnode004,gnode005,gnode006,gnode007,gnode008,gnode011,gnode012,gnode017,gnode020,gnode021,gnode022,gnode023,gnode025,gnode026,gnode027,gnode028,gnode029,gnode031,gnode033,gnode034,gnode035,gnode036,gnode038,gnode040,gnode041,gnode042,gnode069,gnode076
 #SBATCH --gres=gpu:1
 #SBATCH --cpus-per-task=10
 #SBATCH --mem-per-cpu=3000M
@@ -37,6 +37,12 @@ mkdir -p "$REPO_ROOT/logs"
 cd "$REPO_ROOT"
 source "$REPO_ROOT/.venv/bin/activate"
 
+if ! python -c "from utils.distributed import cli_cuda_preflight; cli_cuda_preflight()"; then
+    nvidia-smi 2>&1 || true
+    exit 1
+fi
+NPROC=$(python -c "import torch; print(torch.cuda.device_count())")
+
 if [ -d "/ssd_scratch" ] && [ -w "/ssd_scratch" ]; then
     SCRATCH_BASE="/ssd_scratch/$USER"
 else
@@ -46,7 +52,6 @@ DATA_DIR="$SCRATCH_BASE/datasets/nuscenes"
 bash "$REPO_ROOT/scripts/stage_nuscenes.sh" "$DATA_DIR"
 
 export MUSELIDAR_DATA_ROOT="$DATA_DIR"
-NPROC=$(python -c "import torch; print(max(1, torch.cuda.device_count()))")
 echo "[Run] Pretraining config=$CONFIG_PATH on $(hostname) (GPUs=$NPROC) with dataroot=$DATA_DIR"
 if [ "$NPROC" -gt 1 ]; then
     torchrun --standalone --nproc_per_node="$NPROC" scripts/pretrain_3d.py --method bevcontrast --config "$CONFIG_PATH" --dataroot "$DATA_DIR" "$@"

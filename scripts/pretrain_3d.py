@@ -40,6 +40,7 @@ from utils.distributed import (
     cleanup_distributed,
     init_distributed,
     reduce_sum_tensors,
+    require_cuda_device,
 )
 from utils.logger import _atomic_torch_save, _atomic_write_json, _sanitize_tls_env_for_compute_node
 from utils.visualize import plot_ssl_pretrain_report
@@ -183,6 +184,7 @@ def parse_args():
     p.add_argument("--resume", type=str, default=None)
     p.add_argument("--smoke_test", action="store_true")
     p.add_argument("--allow_non_canonical_backbone", action="store_true")
+    p.add_argument("--allow_cpu", action="store_true", help="Allow CPU execution when CUDA is unavailable")
     p.add_argument("--wandb_project", type=str, default=None)
     p.add_argument("--wandb_entity", type=str, default=None, help="Shared W&B team/entity (or set WANDB_ENTITY)")
     p.add_argument("--wandb_mode", type=str, default=None, choices=["online", "offline", "disabled"])
@@ -199,6 +201,7 @@ def main():
     world_size = dist_info["world_size"]
     device = dist_info["device"]
     is_main = (rank == 0)
+    require_cuda_device(device, allow_cpu=args.allow_cpu)
 
     wandb_run = None
     try:

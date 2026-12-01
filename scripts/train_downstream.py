@@ -32,6 +32,7 @@ from utils.distributed import (
     cleanup_distributed,
     init_distributed,
     reduce_sum_tensors,
+    require_cuda_device,
     unwrap_model,
 )
 from utils.logger import ExperimentLogger
@@ -433,6 +434,11 @@ def parse_args():
         help="Allow non-WI-48-256 backbone sizes for debugging only",
     )
     p.add_argument(
+        "--allow_cpu",
+        action="store_true",
+        help="Allow CPU execution when CUDA is unavailable (for debugging only)",
+    )
+    p.add_argument(
         "--no_plots",
         action="store_true",
         help="Disable automatic report/PPT plot generation at end of training",
@@ -450,6 +456,7 @@ def main():
     world_size = dist_info["world_size"]
     device = dist_info["device"]
     is_main = (rank == 0)
+    require_cuda_device(device, allow_cpu=args.allow_cpu)
 
     logger = None
     try:
@@ -528,7 +535,9 @@ def main():
             train_idx = train_idx[:2]
             val_idx = val_idx[:2]
 
-        cache_in_ram = bool(t_cfg.get("cache_in_ram", False)) or args.smoke_test
+        train_cache_in_ram = bool(t_cfg.get("cache_in_ram", False)) or args.smoke_test
+        # Never cache 6,019 full validation scans + kNN matrices in RAM unless explicitly requested.
+        val_cache_in_ram = bool(t_cfg.get("val_cache_in_ram", False)) or args.smoke_test
         precompute_knn = bool(t_cfg.get("precompute_knn", True))
         use_dist_val = is_dist and (len(val_idx) >= world_size)
         val_indices_rank = val_idx[rank::world_size] if use_dist_val else val_idx
@@ -540,7 +549,7 @@ def main():
             max_points=max_points,
             k_neighbors=int(m_cfg.get("k_neighbors", 16)),
             load_cameras=False,
-            cache_in_ram=cache_in_ram,
+            cache_in_ram=train_cache_in_ram,
             precompute_knn=precompute_knn,
         )
         val_ds = NuScenesLidarSegDataset(
@@ -550,7 +559,7 @@ def main():
             max_points=None,
             k_neighbors=int(m_cfg.get("k_neighbors", 16)),
             load_cameras=False,
-            cache_in_ram=cache_in_ram,
+            cache_in_ram=val_cache_in_ram,
             precompute_knn=precompute_knn,
         )
         del nusc

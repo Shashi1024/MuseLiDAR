@@ -2,8 +2,35 @@
 
 import datetime
 import os
+import socket
+import sys
 import torch
 import torch.distributed as dist
+
+
+def require_cuda_device(device: torch.device, allow_cpu: bool = False):
+    """Fail fast when CUDA is unavailable unless `--allow_cpu` is explicitly enabled."""
+    if device.type != "cuda" and not allow_cpu:
+        raise RuntimeError(
+            f"CUDA GPU unavailable on {socket.gethostname()} "
+            f"(torch.cuda.is_available()={torch.cuda.is_available()}, "
+            f"device_count={torch.cuda.device_count()}). "
+            "Refusing silent CPU fallback; pass --allow_cpu only for intentional CPU tests."
+        )
+
+
+def cli_cuda_preflight() -> int:
+    """SLURM preflight check: logs CUDA device count and exits non-zero if unavailable."""
+    avail = torch.cuda.is_available()
+    count = torch.cuda.device_count() if avail else 0
+    print(f"[CUDA Check] host={socket.gethostname()} available={avail} count={count}", flush=True)
+    if not avail or count < 1:
+        sys.stderr.write(
+            f"ERROR: No working CUDA GPU detected by PyTorch on {socket.gethostname()} "
+            f"(SLURM_JOB_ID={os.environ.get('SLURM_JOB_ID', 'none')})!\n"
+        )
+        sys.exit(1)
+    return count
 
 
 def init_distributed(timeout_minutes: int = 30) -> dict:

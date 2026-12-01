@@ -3,7 +3,7 @@
 #SBATCH --account=research
 #SBATCH --qos=medium
 #SBATCH --partition=u22
-#SBATCH --exclude=gnode069
+#SBATCH --exclude=gnode069,gnode076
 #SBATCH --gres=gpu:1
 #SBATCH --cpus-per-task=10
 #SBATCH --mem-per-cpu=2G
@@ -30,6 +30,11 @@ REPO_ROOT="/home2/$USER/MuseLiDAR"
 mkdir -p "$REPO_ROOT/logs"
 cd "$REPO_ROOT"
 source "$REPO_ROOT/.venv/bin/activate"
+
+if ! python -c "from utils.distributed import cli_cuda_preflight; cli_cuda_preflight()"; then
+    nvidia-smi 2>&1 || true
+    exit 1
+fi
 
 # Stage nuScenes-mini + lidarseg-mini onto fast node-local /ssd_scratch (or /scratch fallback)
 if [ -d "/ssd_scratch" ] && [ -w "/ssd_scratch" ]; then

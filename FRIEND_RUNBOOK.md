@@ -7,9 +7,10 @@
 
 ## Strict Cluster Rules (Read First)
 1. **NEVER run training or heavy `tar` extraction on `ada-gw1` (login node).** All compute runs via `sbatch` or `srun` on partition `u22`.
-2. **All training SLURM scripts automatically target `RTX 2080 Ti` (`gnode[043-092]`)** and exclude `gnode069` (4.4×–6.6× faster in AMP than `GTX 1080 Ti`). Do not override `#SBATCH --exclude`.
-3. **Ada Account Ceiling (`-A research --qos=medium`):** Max **`4` GPUs**, **`40` CPUs**, **`125,000M` RAM** across all your active jobs at once (so you can run either `4×` 1-GPU jobs, or `1×` 4-GPU DDP job, or `2×` 2-GPU jobs simultaneously).
+2. **All training SLURM scripts automatically target `RTX 2080 Ti` (`gnode[043-092]`)** and exclude known broken nodes (`gnode069`, `gnode076`). Do not override `#SBATCH --exclude`.
+3. **Ada Account Ceiling (`-A research --qos=medium`):** Max **`4` GPUs**, **`40` CPUs**, **`125,000M` RAM** across all your active jobs at once (so you can run up to `4×` 1-GPU jobs simultaneously — e.g., `1%` + `10%` at the same time — or `1×` 4-GPU DDP job, or `2×` 2-GPU jobs).
 4. **Never commit secrets or data:** `.gitignore` already excludes `.venv/`, `.cache_archives/`, `outputs/`, `logs/`, `.netrc`, and checkpoints.
+5. **Always `git pull` before launching new jobs** if your teammate pushed bugfixes, and always check `tail -n 20 logs/train_<JOBID>.out` after staging completes to confirm the banner prints `GPUs=1 (NVIDIA GeForce RTX 2080 Ti)` (NEVER `(CPU)`).
 
 ---
 
@@ -145,6 +146,9 @@ squeue -u $USER -o "%.8i %.12P %.10T %.8M %.8l %.12N %R"
 tail -n 40 logs/train_<JOBID>.out
 tail -n 40 logs/train_<JOBID>.err
 ```
+> **Sanity check after `[Stage]` finishes (~2–3 min on a fresh node):** `logs/train_<JOBID>.out` **MUST** show:
+> `[CUDA Check] host=gnode... available=True count=1` AND `GPUs=1 (NVIDIA GeForce RTX 2080 Ti)` and print `Epoch [01/...]` within a few minutes. If a job ever stalls or fails `[CUDA Check]`, cancel it (`scancel <JOBID>`) and notify your teammate.
+
 If a job is interrupted or hits walltime, **resume seamlessly from the last epoch** with the **exact same `--exp_name`** and `--resume auto`:
 ```bash
 sbatch scripts/slurm_train.sh configs/10pct.yaml --exp_name wi48_<METHOD>_10pct --resume auto
