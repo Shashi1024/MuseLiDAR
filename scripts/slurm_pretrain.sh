@@ -43,11 +43,7 @@ if ! python -c "from utils.distributed import cli_cuda_preflight; cli_cuda_prefl
 fi
 NPROC=$(python -c "import torch; print(torch.cuda.device_count())")
 
-if [ -d "/ssd_scratch" ] && [ -w "/ssd_scratch" ]; then
-    SCRATCH_BASE="/ssd_scratch/$USER"
-else
-    SCRATCH_BASE="/scratch/$USER"
-fi
+SCRATCH_BASE=$(bash "$REPO_ROOT/scripts/resolve_scratch_dir.sh")
 DATA_DIR="$SCRATCH_BASE/datasets/nuscenes"
 bash "$REPO_ROOT/scripts/stage_nuscenes.sh" "$DATA_DIR"
 

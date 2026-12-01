@@ -36,12 +36,7 @@ if ! python -c "from utils.distributed import cli_cuda_preflight; cli_cuda_prefl
     exit 1
 fi
 
-# Stage nuScenes-mini + lidarseg-mini onto fast node-local /ssd_scratch (or /scratch fallback)
-if [ -d "/ssd_scratch" ] && [ -w "/ssd_scratch" ]; then
-    SCRATCH_BASE="/ssd_scratch/$USER"
-else
-    SCRATCH_BASE="/scratch/$USER"
-fi
+SCRATCH_BASE=$(bash "$REPO_ROOT/scripts/resolve_scratch_dir.sh" 5242880 50000)
 DATA_DIR="$SCRATCH_BASE/datasets/nuscenes"
 mkdir -p "$DATA_DIR"
 
