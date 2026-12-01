@@ -14,6 +14,72 @@
 
 ---
 
+## Active Assignment — `BEVContrast` 1% & 10% Fine-Tuning (Start Immediately)
+
+*(Your environment, `.cache_archives/`, W&B team login, and smoke test are already set up — **skip Steps 1–4** and run these exact steps in order.)*
+
+### A. Pull Latest Code & Do NOT Touch Running `10%` Random Init Job
+```bash
+cd /home2/$USER/MuseLiDAR
+git pull
+git log -1 --oneline
+echo "WANDB_ENTITY=$WANDB_ENTITY"
+squeue -u $USER -o "%.8i %.12P %.10T %.8M %.8l %.12N %R"
+```
+- **Confirm:** `WANDB_ENTITY` is non-empty (your shared team name), and `git log -1` is at the latest commit on `main`.
+- **DO NOT cancel** your currently running `wi48_random_10pct` job (`110975` on `gnode059`). Leave it running! Confirm you have at most `1`–`2` GPUs currently active so adding `2` new 1-GPU jobs stays within the `4`-GPU ceiling.
+
+### B. Verify Completed `Random Init 1%` (`wi48_random_1pct`) Output
+```bash
+cd /home2/$USER/MuseLiDAR
+.venv/bin/python -c "
+import json, os
+d = 'outputs/wi48_random_1pct'
+s = json.load(open(os.path.join(d, 'summary.json')))
+print('exp_name:', s.get('exp_name'), '| last_epoch:', s.get('last_epoch'), '| best_epoch:', s.get('best_epoch'), '| best_miou:', s.get('best_miou'))
+print('split_hash:', s['metadata'].get('split_hash'), '| params:', s['metadata'].get('total_params'))
+assert s.get('last_epoch') == 45 and s['metadata'].get('split_hash') == '54d1917031452c5c' and s['metadata'].get('total_params') == 6839844
+print('VERIFIED Random Init 1% cleanly!')
+"
+```
+
+### C. Copy & Verify the Shared `BEVContrast` Pretrained Backbone (`ada-gw1`)
+Wait until your teammate confirms `/tmp/muselidar_ckpt_bevcontrast.pth` is staged on `ada-gw1`, then run:
+```bash
+cd /home2/$USER/MuseLiDAR
+mkdir -p ckpts_shared
+cp /tmp/muselidar_ckpt_bevcontrast.pth ckpts_shared/bevcontrast_pretrained_backbone.pth
+sha256sum ckpts_shared/bevcontrast_pretrained_backbone.pth
+ls -lh ckpts_shared/bevcontrast_pretrained_backbone.pth
+```
+- **Expected SHA-256 (MUST match identically):**
+  `450a6a53a0028f83171d88657896281e3ec391a89ef5c18e9638e4d9394fdda8`
+- Tell your teammate as soon as `sha256sum` matches so they can delete `/tmp/muselidar_ckpt_bevcontrast.pth`.
+
+### D. Launch `BEVContrast` 1% & 10% FT Jobs (Simultaneously, 1 GPU Each)
+Do **NOT** pass `--nodelist` or override memory flags. Stay inside `/home2/$USER/MuseLiDAR` and run:
+```bash
+cd /home2/$USER/MuseLiDAR
+sbatch scripts/slurm_train.sh configs/1pct.yaml --exp_name wi48_bevcontrast_1pct --pretrained_ckpt ckpts_shared/bevcontrast_pretrained_backbone.pth
+sbatch scripts/slurm_train.sh configs/10pct.yaml --exp_name wi48_bevcontrast_10pct --pretrained_ckpt ckpts_shared/bevcontrast_pretrained_backbone.pth --val_every 5
+squeue -u $USER -o "%.8i %.12P %.10T %.8M %.8l %.12N %R"
+```
+
+### E. Mandatory Post-Launch Verification (~3–15 Min After Start)
+Check both `.out` and `.err` logs (replace `<JOBID>` with each submitted ID):
+```bash
+head -n 35 logs/train_<JOBID>.out
+tail -n 20 logs/train_<JOBID>.err
+```
+**Every running job's `.out` MUST show:**
+1. `[CUDA Check] host=gnode... available=True count=1 gpu=NVIDIA GeForce RTX 2080 Ti`
+2. `[Pretrained] Loaded from ckpts_shared/bevcontrast_pretrained_backbone.pth | missing=['classif.weight', 'classif.bias'] | unexpected=[]`
+3. `GPUs=1 (NVIDIA GeForce RTX 2080 Ti)` *(never `(CPU)`)* and `Epoch [01/45]` progress.
+
+If `[CUDA Check]` fails on a bad node or `err` has any error traceback, run `scancel <JOBID>`, inspect `logs/train_<JOBID>.err`, and report back immediately. Once finished (`~3.5h` for `1%`, `~9–11h` for `10%`), verify every completed run with **Step 7** (`last_epoch: 45`, `split_hash: 54d1917031452c5c` for `1pct` / `9664a4010cd5b979` for `10pct`, `total_params: 6839844`) and bundle outputs with **Step 8**.
+
+---
+
 ## Step 1 — Clone Repository & Build Python 3.10 Environment (`ada-gw1`)
 
 ```bash
