@@ -14,97 +14,165 @@
 
 ---
 
-## Active Assignment — Verify Completed Runs + Launch `ScaLR` (`1%`, `10%`, `LP`, `100%`)
+## Active Assignment — 4-GPU `SAM 3.1` Benchmark & Step 8 `MuseLiDAR` Verification (+ Return Completed Runs)
 
-*(Your environment, `.cache_archives/`, W&B team login, and smoke test are already set up — **follow Sections A–F strictly in order**. Keep your `1`-GPU and `4`-GPU runs consistent at `eff_bs=4`: pass `--batch_size 1 --grad_accum_steps 1` whenever launching `configs/linprob.yaml` or `configs/100pct.yaml` on `4`-GPU DDP!)*
+*(Your 4 GPUs are currently idle and ready! Follow **Sections A–E in exact order**. Do **Section B** right away so the 4-GPU benchmark starts running immediately on `u22`, then do **Section C** to bundle your finished `Random Init` / `BEVContrast` / `ScaLR` outputs while the 4-GPU benchmark runs! Never modify `.venv` — the benchmark creates a separate `.venv_sam3` Python 3.12 env automatically.)*
 
-### A. Verify All Finished `Random Init` & `BEVContrast` Runs (Step 7 Integrity Check)
+### What `scripts/slurm_sam31_bench.sh` Tests on 4 GPUs (~15–25 min total)
+1. **`[1/5]` Step 8 `MuseLiDAR` GPU Verification (`.venv`):** Runs `smoke_test.py` + `test_muselidar_parity.py` on GPU (`Check A` exact `W=1.0, lambda=0` `ScaLR` gradient parity `< 1e-6`, `Check B` depth-bleed suppression `< 1e-4`, `Check C` end-to-end pretrain -> `linear_probe` / `finetune` handoff).
+2. **`[2/5]` Isolated `.venv_sam3` Env:** Auto-builds `.venv_sam3` (`Python 3.12` + driver-matched PyTorch CUDA + `facebookresearch/sam3`, `"setuptools<75"`, `"numpy==1.26.4"`, leaving your main `.venv` 100% untouched).
+3. **`[3/5]` 4-GPU Parallel SAM 3.1 Caching Ablation + Multi-Shard Throughput (`benchmark_sam31_local.py`):**
+   - **GPU 0:** `SAM 3.1 Video` Default (`bfloat16`, `hotstart=15`, `recond=16`, `score=0.40`) on `K=13` driving concepts vs `K=6` foreground concepts (measures frame `0..14` hotstart drop!).
+   - **GPU 1:** `SAM 3.1 Video` Tuned (`hotstart=0`, `recond=4`, `score=0.40`) in **`bfloat16`** vs **`float16`** on RTX 2080 Ti (`sm_75`).
+   - **GPU 2:** `SAM 3 Image` (`Sam3Processor`, single-pass ViT cache per frame + 13 prompts) at **`score=0.50`** vs **`score=0.35`** (`bf16` & `fp16`) — compares tiny-object recall (`pedestrian`, `bicycle`, `motorcycle`, `traffic cone`).
+   - **GPU 3:** `SAM 3.1 Video` with **`torch.compile=True`** (warmup + steady-state FPS/VRAM) + aggressive **`recond=2, score=0.35`**.
+   - **All 4 GPUs Concurrent (Phase 2):** Shards `scripts/cache_sam31_local.py --num_shards 4` across 4 scenes × 6 cameras (`~960` images) to measure real 4-GPU throughput (`img/s`), `.npz` disk size (`KB/img` -> total GB for `144,654` images), and 6-camera cache schema validity.
+   - **Visual Plots:** Generates `outputs/sam31_benchmark_report/sam31_comparison_grid.png` (SLIC vs Default SAM 3.1 vs Tuned SAM 3.1 vs SAM 3 Image) and `sam31_benchmark_charts.png`.
+4. **`[4/5]` Real `SAM 3.1` `.npz` -> `MuseLiDAR` E2E Handoff:** Verifies 100% `.npz` cache hits from Phase 2, runs 2-epoch `pretrain_3d.py --method muselidar --mask_type sam31`, exports `weights_visualization.png`, and tests downstream `linear_probe` + `finetune` loading.
+
+---
+
+### A. Save HuggingFace Token (Once) & Pull Latest Code (`ada-gw1`)
+
+1. Ask your teammate in chat for the HuggingFace read token (`hf_...`) for gated `facebook/sam3.1`, and save it **outside git** with strict `chmod 600` permissions (NEVER commit tokens or paste them into repo files):
 ```bash
-cd /home2/$USER/MuseLiDAR
-.venv/bin/python -c "
-import json, os
-expected = [
-    ('wi48_random_1pct', 45, '54d1917031452c5c'),
-    ('wi48_random_10pct', 45, '9664a4010cd5b979'),
-    ('wi48_bevcontrast_1pct', 45, '54d1917031452c5c'),
-    ('wi48_bevcontrast_10pct', 45, '9664a4010cd5b979'),
-]
-for exp, ep, h in expected:
-    d = os.path.join('outputs', exp)
-    s = json.load(open(os.path.join(d, 'summary.json')))
-    assert s.get('last_epoch') == ep, f'{exp}: last_epoch={s.get(\"last_epoch\")} != {ep}'
-    assert s['metadata'].get('split_hash') == h, f'{exp}: hash={s[\"metadata\"].get(\"split_hash\")} != {h}'
-    assert s['metadata'].get('total_params') == 6839844, f'{exp}: params={s[\"metadata\"].get(\"total_params\")}'
-    print(f'OK {exp:24s} | ep={s[\"last_epoch\"]} | best_ep={s[\"best_epoch\"]} | best_mIoU={s[\"best_miou\"]:.2f}%')
-print('ALL 4 BASELINE RUNS VERIFIED!')
-"
+# Paste the hf_... token in place of <PASTE_HF_TOKEN>
+printf '%s\n' '<PASTE_HF_TOKEN>' > ~/.hf_token
+mkdir -p ~/.cache/huggingface
+cp ~/.hf_token ~/.cache/huggingface/token
+chmod 600 ~/.hf_token ~/.cache/huggingface/token
 ```
-*(Report the printed `best_mIoU` lines back to your teammate! Do NOT delete any `outputs/` folders.)*
 
-### B. Pull Latest Code & Check Queue State
+2. Pull the latest repository updates and verify your queue is free + `.cache_archives/` exists:
 ```bash
 cd /home2/$USER/MuseLiDAR
 git pull --ff-only
 git log -1 --oneline
-echo "WANDB_ENTITY=$WANDB_ENTITY"
+ls -lh .cache_archives/
 squeue -u $USER -o "%.8i %.12P %.10T %.8M %.8l %.12N %R"
 ```
-- **Confirm:** `WANDB_ENTITY` is non-empty, and `squeue` shows `0` running jobs (all 4 GPUs / 40 CPUs / 125,000M free).
-
-### C. Copy & Verify the Shared `ScaLR` Pretrained Backbone (`ada-gw1`)
-Wait until your teammate confirms `/tmp/muselidar_ckpt_scalr.pth` is staged on `ada-gw1`, then run:
-```bash
-cd /home2/$USER/MuseLiDAR
-mkdir -p ckpts_shared
-cp /tmp/muselidar_ckpt_scalr.pth ckpts_shared/scalr_pretrained_backbone.pth
-sha256sum ckpts_shared/scalr_pretrained_backbone.pth
-ls -lh ckpts_shared/scalr_pretrained_backbone.pth
-```
-- **Expected SHA-256 (MUST match identically):**
-  `04fb46cc05648880c8a9ce657ada36bd7319ebf991984711947e6b6df32ddb89`
-- **Important:** `ScaLR` uses `layer_norm=True` (`6,839,844` params); `scripts/train_downstream.py` automatically detects `layer_norm=True` from `ckpts_shared/scalr_pretrained_backbone.pth`. Do NOT pass conflicting flags.
-- Tell your teammate once `sha256sum` matches so they can remove `/tmp/muselidar_ckpt_scalr.pth`.
-
-### D. Launch `ScaLR` Downstream Matrix (`1%`, `10%`, `100% LP` Now + `100% FT` Queued Behind)
-Run these **exact** commands from `/home2/$USER/MuseLiDAR` (NO `--nodelist`, NO memory overrides):
-```bash
-cd /home2/$USER/MuseLiDAR
-
-# 1. Start 1%, 10%, and 100% Linear Probe in parallel (3x 1-GPU jobs = 30 CPUs, 90,000M <= quota)
-J1=$(sbatch --parsable scripts/slurm_train.sh configs/1pct.yaml --exp_name wi48_scalr_1pct --pretrained_ckpt ckpts_shared/scalr_pretrained_backbone.pth)
-J2=$(sbatch --parsable scripts/slurm_train.sh configs/10pct.yaml --exp_name wi48_scalr_10pct --pretrained_ckpt ckpts_shared/scalr_pretrained_backbone.pth --val_every 5)
-J3=$(sbatch --parsable scripts/slurm_train.sh configs/linprob.yaml --exp_name wi48_scalr_linprob --pretrained_ckpt ckpts_shared/scalr_pretrained_backbone.pth)
-
-# 2. Queue 4-GPU DDP 100% FT cleanly behind J1, J2, J3 (auto-starts only after all 3 finish!)
-# --batch_size 1 --grad_accum_steps 1 keeps effective_batch_size=4 identical to 1%/10%/LP
-J4=$(sbatch --parsable --dependency=afterany:$J1:$J2:$J3 --gres=gpu:4 -c 40 --mem-per-cpu=3000M \
-  scripts/slurm_train.sh configs/100pct.yaml --exp_name wi48_scalr_100pct \
-  --pretrained_ckpt ckpts_shared/scalr_pretrained_backbone.pth --batch_size 1 --grad_accum_steps 1)
-
-echo "Submitted: 1pct=$J1 | 10pct=$J2 | linprob=$J3 | 100pct(4GPU queued)=$J4"
-squeue -u $USER -o "%.8i %.12P %.10T %.8M %.10C %.10m %.12N %R"
-```
-
-### E. Mandatory Post-Launch Verification (~5–15 Min After Start)
-Check logs of `J1`, `J2`, `J3` (note `[Scratch]` fallback notice in `.err` is normal if `/ssd_scratch` was full):
-```bash
-head -n 40 logs/train_${J1}.out logs/train_${J2}.out logs/train_${J3}.out
-tail -n 20 logs/train_${J1}.err logs/train_${J2}.err logs/train_${J3}.err
-```
-**Every running job's `.out` MUST show ALL 4 items:**
-1. `[CUDA Check] host=gnode... available=True count=1 gpu=NVIDIA GeForce RTX ...` *(never `NONE`)*
-2. `[Pretrained] Auto-matched model.layer_norm=True from ckpts_shared/scalr_pretrained_backbone.pth`
-3. `[Pretrained] Loaded from ckpts_shared/scalr_pretrained_backbone.pth | missing=['classif.weight', 'classif.bias'] | unexpected=[]`
-4. `GPUs=1 (NVIDIA GeForce RTX ...)` *(never `(CPU)`)* and `Epoch [01/...]` progress.
-
-*(If any job ever fails `[CUDA Check]` or crashes with a Python traceback, cancel ONLY that failed job, release/update `$J4`'s dependency if needed (`scontrol update job $J4 Dependency=""` or `afterany:...`), and resubmit ONLY that job.)*
-
-### F. Final Verify & Return Completed Runs (After Completion)
-Once `J1`–`J4` finish, verify every output with **Step 7** (`last_epoch`: `45` for `1pct`/`10pct`, `20` for `linprob`/`100pct`; `total_params: 6839844`; `layer_norm: true`) and send all completed folders (`wi48_random_1pct`, `wi48_random_10pct`, `wi48_bevcontrast_1pct`, `wi48_bevcontrast_10pct`, `wi48_scalr_1pct`, `wi48_scalr_10pct`, `wi48_scalr_linprob`, `wi48_scalr_100pct`) via **Step 8**.
+- **Confirm:** `squeue` shows `0` running jobs (all `4` GPUs / `40` CPUs / `125,000M` free), `.cache_archives/` has `nuscenes_trainval01_lidar_samples.tar` and `nuScenes-lidarseg-all-v1.0.tar.bz2`, and `test -s ~/.hf_token` succeeds.
 
 ---
 
-## Step 1 — Clone Repository & Build Python 3.10 Environment (`ada-gw1`)
+### B. Submit the 4-GPU SAM 3.1 Benchmark Suite IMMEDIATELY (`ada-gw1`)
+
+Run this **exact** command (requests `--gres=gpu:4 -c 40 --mem-per-cpu=3000M --time=02:00:00` via `#SBATCH` headers — do NOT add `--nodelist` or memory overrides):
+```bash
+cd /home2/$USER/MuseLiDAR
+J_BENCH=$(sbatch --parsable scripts/slurm_sam31_bench.sh)
+echo "Submitted 4-GPU benchmark job: J_BENCH=$J_BENCH"
+squeue -u $USER -o "%.8i %.12P %.10T %.8M %.10C %.10m %.12N %R"
+```
+
+---
+
+### C. While `J_BENCH` Runs (~15–25 min): Verify & Bundle Completed Runs
+
+Verify your finished `Random Init`, `BEVContrast`, and `ScaLR` runs (`outputs/wi48_*`) and pack them for your teammate:
+```bash
+cd /home2/$USER/MuseLiDAR
+.venv/bin/python -c "
+import json, os
+runs = [
+    ('wi48_random_1pct', 45, '54d1917031452c5c'),
+    ('wi48_random_10pct', 45, '9664a4010cd5b979'),
+    ('wi48_bevcontrast_1pct', 45, '54d1917031452c5c'),
+    ('wi48_bevcontrast_10pct', 45, '9664a4010cd5b979'),
+    ('wi48_scalr_1pct', 45, '54d1917031452c5c'),
+    ('wi48_scalr_10pct', 45, '9664a4010cd5b979'),
+    ('wi48_scalr_linprob', 20, '666ea76166c681cc'),
+    ('wi48_scalr_100pct', 20, '666ea76166c681cc'),
+]
+present = []
+for exp, ep, h in runs:
+    sp = os.path.join('outputs', exp, 'summary.json')
+    if not os.path.isfile(sp):
+        print(f'MISSING {exp}')
+        continue
+    s = json.load(open(sp))
+    sh = s['metadata'].get('split_hash')
+    tp = s['metadata'].get('total_params')
+    ok = (s.get('last_epoch') == ep and sh == h and tp == 6839844)
+    print(f'{\"OK\" if ok else \"WARN\":4s} {exp:24s} | ep={s.get(\"last_epoch\")}/{ep} | best_ep={s.get(\"best_epoch\")} | best_mIoU={s.get(\"best_miou\", 0.0):.2f}% | hash={sh} | params={tp}')
+    if ok:
+        present.append(exp)
+print('Verified runs ready to tar:', ' '.join(present))
+"
+```
+
+Bundle all verified `outputs/wi48_*` folders into `/tmp` so your teammate can collect all completed baselines/ScaLR runs:
+```bash
+cd /home2/$USER/MuseLiDAR
+OUT_RUNS="/tmp/muselidar_return_${USER}_completed_runs.tar.gz"
+tar -czf "$OUT_RUNS" -C outputs $(ls -d outputs/wi48_* | xargs -n1 basename)
+chmod 644 "$OUT_RUNS"
+sha256sum "$OUT_RUNS"
+ls -lh "$OUT_RUNS"
+```
+*(Wait until `J_BENCH` completes, or send the `OUT_RUNS` path + `sha256sum` immediately so your teammate can start unpacking right away!)*
+
+---
+
+### D. Monitor `J_BENCH` Live (`ada-gw1`)
+
+```bash
+cd /home2/$USER/MuseLiDAR
+squeue -u $USER -o "%.8i %.12P %.10T %.8M %.10C %.10m %.12N %R"
+tail -n 35 logs/sam31_bench_${J_BENCH}.out
+tail -n 25 logs/sam31_bench_${J_BENCH}.err
+```
+**What to expect during `J_BENCH`:**
+1. Stage `[1/5]` takes ~1 min (`smoke_test.py` + `test_muselidar_parity.py`).
+2. Stage `[2/5]` takes ~2–4 min first time (installs Python 3.12 + CUDA PyTorch + `sam3` into `.venv_sam3`).
+3. Stage `[3/5]` downloads `sam3.1_multiplex.pt` (`3.50 GB`) & `sam3.pt` (`3.45 GB`) once to `/scratch/$USER/.cache/huggingface`, then runs all 4 GPUs concurrently (Phase 1 ablations + Phase 2 4-GPU sharded caching on 4 scenes). Expect ~8–18 min total.
+4. Stage `[4/5]` takes ~1 min (verifies 100% `.npz` hits -> runs `pretrain_3d.py --method muselidar` -> runs `linear_probe` & `finetune` handoff).
+5. Look for `[DONE] SAM 3.1 4-GPU benchmark & MuseLiDAR E2E suite completed successfully!` at the bottom of `logs/sam31_bench_${J_BENCH}.out` and `COMPLETED` (`0:0`) in `sacct -j ${J_BENCH} -o JobID,State,ExitCode,Elapsed`.
+
+---
+
+### E. Inspect & Package SAM 3.1 Benchmark Results Back (`ada-gw1`)
+
+Once `J_BENCH` finishes, print the full summary table + JSON and bundle the benchmark report, plots, E2E outputs, and logs into `/tmp`:
+```bash
+cd /home2/$USER/MuseLiDAR
+.venv/bin/python -c "
+import json
+d = json.load(open('outputs/sam31_benchmark_report/benchmark_summary.json'))
+print('GPUs:', d['gpus'])
+print('Recommended Top-3:', d['recommended_top3'])
+print('\n--- Phase 1 Ablations ---')
+for r in d['phase1_ablations']:
+    if r.get('status') != 'ok':
+        print(r['tag'], 'ERROR:', r.get('error'))
+    else:
+        print(f\"{r['tag']:22s} | {r['img_per_s']:5.2f} img/s | VRAM={r['peak_vram_mb']:6.0f}MB | masks/img={r['mean_masks_per_frame']:5.2f} | f0-14={r['early_masks_f0_14']:4d} | tinyFG={r['tiny_fg_masks']:4d} | cov={r['sam_coverage_pct']:5.1f}% | est4GPU={r['est_full_144k_hours_4gpu']:5.1f}h\")
+print('\n--- Phase 2 Sharded Caching ---')
+print(json.dumps(d['phase2_sharded_caching'], indent=2))
+"
+
+OUT_BENCH="/tmp/muselidar_return_${USER}_sam31_bench.tar.gz"
+tar -czf "$OUT_BENCH" \
+    outputs/sam31_benchmark_report \
+    outputs/sam31_e2e_smoke \
+    outputs/sam31_e2e_lp_smoke \
+    outputs/sam31_e2e_ft_smoke \
+    "logs/sam31_bench_${J_BENCH}.out" \
+    "logs/sam31_bench_${J_BENCH}.err"
+chmod 644 "$OUT_BENCH"
+sha256sum "$OUT_BENCH"
+ls -lh "$OUT_BENCH"
+```
+
+**Send to your teammate in chat:**
+1. Both `/tmp/...tar.gz` paths (`OUT_RUNS` + `OUT_BENCH`) and their `sha256sum` strings.
+2. The pasted stdout of `benchmark_summary.json` above (so we can pick the exact optimal config before launching full `144,654`-image SAM 3.1 caching across 4–8 GPUs!).
+3. Once your teammate confirms receipt, delete the `/tmp/*.tar.gz` tarballs (`rm -f "$OUT_RUNS" "$OUT_BENCH"`).
+
+---
+
+## Archive Reference — Initial Setup Steps (Already Completed on Your Account)
+
 
 ```bash
 cd /home2/$USER

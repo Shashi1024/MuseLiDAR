@@ -5,11 +5,14 @@ import csv
 import json
 import os
 import shutil
+import subprocess
 import sys
+import tempfile
 import time
 import numpy as np
 from pyquaternion import Quaternion
 import torch
+import torch.nn.functional as F
 from torch.utils.data import DataLoader
 
 REPO_ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
@@ -31,12 +34,18 @@ from data.dataset import (
     load_lidar_points,
 )
 from data.splits import get_split_sample_indices
-from geometry.parallax_bleed import compute_frustum_weights, detect_parallax_bleed
+from geometry.parallax_bleed import (
+    compute_frustum_weights,
+    compute_mask_frustum_weights,
+    detect_parallax_bleed,
+)
 from geometry.projection import (
     apply_transform,
     get_lidar_to_cam_transform,
     project_cam_to_img,
 )
+from losses.muselidar_loss import MuseLiDARLoss
+from losses.scalr_loss import ScaLRLoss, ScaLRProjectionHead
 from losses.supervised_loss import WaffleIronLoss
 from models.waffleiron import WaffleIron
 from scripts.train_downstream import (
@@ -312,11 +321,124 @@ def run_smoke_test(args):
     assert not torch.equal(head_w_before, lp_model.classif.weight), "Linear probe head did not update!"
     print(f"  [Linear Probe] Epoch 1/1 | TrainLoss={lp_loss:.4f} | Backbone & BN strictly frozen!", flush=True)
 
+    check_muselidar_parity(device)
+    if getattr(args, "muselidar_e2e", False):
+        check_muselidar_handoff_e2e(dataroot, allow_cpu=args.allow_cpu)
+
     elapsed = time.time() - t_global
     print("\n" + "=" * 88, flush=True)
     print(f"ALL SMOKE TEST GATES PASSED IN {elapsed:.2f}s!", flush=True)
     print("=" * 88, flush=True)
-    assert elapsed < 60.0, f"Smoke test took {elapsed:.2f}s (>= 60s target)"
+    if not getattr(args, "muselidar_e2e", False):
+        assert elapsed < 60.0, f"Smoke test took {elapsed:.2f}s (>= 60s target)"
+
+
+def check_muselidar_parity(device: torch.device):
+    """Checks A & B: Exact ScaLR special-case reduction (<1e-6) and bleed suppression invariant."""
+    print("\n" + "=" * 88, flush=True)
+    print("CHECK A/B: MuseLiDAR ScaLR-Reduction Parity & Parallax Bleed Suppression", flush=True)
+    print("=" * 88, flush=True)
+
+    # Check A: Exact Reduction to ScaLR (forward value & backward gradients < 1e-6)
+    torch.manual_seed(123)
+    head_s = ScaLRProjectionHead(in_channels=64, out_channels=128).to(device)
+    head_m = ScaLRProjectionHead(in_channels=64, out_channels=128).to(device)
+    head_m.load_state_dict(head_s.state_dict())
+
+    feats = torch.randn(512, 64, device=device)
+    teacher = torch.randn(512, 128, device=device)
+    ones_w = torch.ones(512, device=device)
+    dummy_mids = torch.zeros(512, dtype=torch.long, device=device)
+
+    loss_s = ScaLRLoss()(head_s(feats), teacher)
+    loss_m = MuseLiDARLoss(lambda_region=0.0)(head_m(feats), teacher, w_i=ones_w, point_mask_ids=dummy_mids)
+    val_diff = float((loss_s - loss_m).abs().item())
+    assert val_diff < 1e-6, f"Forward loss mismatch vs ScaLRLoss: {val_diff}"
+
+    loss_s.backward()
+    loss_m.backward()
+    grad_w_diff = float((head_s.proj.weight.grad - head_m.proj.weight.grad).abs().max().item())
+    grad_b_diff = float((head_s.proj.bias.grad - head_m.proj.bias.grad).abs().max().item())
+    assert grad_w_diff < 1e-6 and grad_b_diff < 1e-6, f"Grad mismatch: w={grad_w_diff}, b={grad_b_diff}"
+    print(f"  Check A PASSED | loss_diff={val_diff:.2e} | grad_w_diff={grad_w_diff:.2e} (<1e-6)", flush=True)
+
+    # Check B: Parallax Bleed Suppression Invariant (4 FG @ 8m + 2 bleed @ 25m, sigma_z=0.6m)
+    m_map = np.zeros((100, 100), dtype=np.int16)
+    m_map[20:80, 20:80] = 1
+    uv_pts = np.array([[50, 50], [52, 50], [50, 52], [52, 52], [48, 50], [54, 52]], dtype=np.float32)
+    z_pts = np.array([7.95, 8.00, 8.05, 8.10, 25.00, 25.20], dtype=np.float64)
+    fw = compute_mask_frustum_weights(
+        m_map, uv_pts, z_pts, sigma_z=0.6, sigma_e=4.0, fg_percentile=15.0, use_edge_weight=False
+    )
+    z_m_fg = float(fw["z_m"][0])
+    assert abs(z_m_fg - 8.0) < 0.2, f"Expected P15 depth anchor ~8.0m, got {z_m_fg}"
+    assert np.all(fw["w_depth"][:4] > 0.90), f"Expected FG w_depth > 0.90, got {fw['w_depth'][:4]}"
+    assert np.all(fw["w_depth"][4:] < 1e-4), f"Expected bleed w_depth < 1e-4, got {fw['w_depth'][4:]}"
+
+    # Prototype purity check: bleeding points contribute virtually zero to k_bar_m^(w) & L_point
+    w_t = torch.from_numpy(fw["w_depth"]).float().to(device)
+    k_pts = torch.tensor([[1.0, 0.0]] * 4 + [[0.0, 1.0]] * 2, device=device)
+    q_pts = torch.tensor([[1.0, 0.0]] * 6, device=device)
+    m_ids = torch.cat([torch.zeros(6, dtype=torch.long), torch.ones(2, dtype=torch.long)]).to(device)
+    k_ext = torch.cat([k_pts, torch.tensor([[0.0, 1.0], [0.0, 1.0]], device=device)], dim=0)
+    q_ext = torch.cat([q_pts, torch.tensor([[0.0, 1.0], [0.0, 1.0]], device=device)], dim=0)
+    w_ext = torch.cat([w_t, torch.ones(2, device=device)], dim=0)
+    out_bleed = MuseLiDARLoss(lambda_region=0.1)(k_ext, q_ext, w_i=w_ext, point_mask_ids=m_ids, return_stats=True)[1]
+    assert out_bleed["l_point"] < 1e-4, f"Bleeding point contaminated L_point: {out_bleed['l_point']}"
+    k_bar_m0 = F.normalize((w_t.unsqueeze(1) * k_pts).sum(dim=0, keepdim=True), dim=-1)
+    assert float(k_bar_m0[0, 0].item()) > 0.9999, f"Expected clean FG prototype ~[1,0], got {k_bar_m0.tolist()}"
+    print(
+        f"  Check B PASSED | z_m={z_m_fg:.3f}m | min_fg_w={fw['w_depth'][:4].min():.4f} | "
+        f"max_bleed_w={fw['w_depth'][4:].max():.2e} | l_point={out_bleed['l_point']:.2e}",
+        flush=True,
+    )
+
+
+def check_muselidar_handoff_e2e(dataroot: str, allow_cpu: bool = False):
+    """Check C: 2-epoch pretrain_3d.py --method muselidar --smoke_test -> downstream LP & FT handoff."""
+    print("\n" + "=" * 88, flush=True)
+    print("CHECK C: End-to-End MuseLiDAR Pretrain (--smoke_test) -> Downstream LP & FT", flush=True)
+    print("=" * 88, flush=True)
+    with tempfile.TemporaryDirectory() as tmpdir:
+        base_pre = [
+            sys.executable,
+            "scripts/pretrain_3d.py",
+            "--method", "muselidar",
+            "--config", "configs/pretrain_muselidar.yaml",
+            "--dataroot", dataroot,
+            "--output_root", tmpdir,
+            "--exp_name", "e2e_muse_pretrain",
+            "--smoke_test",
+            "--mask_type", "slic",
+            "--wandb_mode", "disabled",
+        ]
+        if allow_cpu:
+            base_pre.append("--allow_cpu")
+        subprocess.run(base_pre, check=True)
+
+        ckpt_path = os.path.join(tmpdir, "e2e_muse_pretrain", "ckpts", "pretrained_backbone.pth")
+        vis_path = os.path.join(tmpdir, "e2e_muse_pretrain", "plots", "weights_visualization.png")
+        assert os.path.isfile(ckpt_path), f"Missing checkpoint: {ckpt_path}"
+        assert os.path.isfile(vis_path), f"Missing weights visualization: {vis_path}"
+
+        for mode in ("linear_probe", "finetune"):
+            cmd = [
+                sys.executable,
+                "scripts/train_downstream.py",
+                "--config", "configs/mini_smoke.yaml",
+                "--dataroot", dataroot,
+                "--mode", mode,
+                "--pretrained_ckpt", ckpt_path,
+                "--output_root", tmpdir,
+                "--exp_name", f"e2e_muse_{mode}",
+                "--smoke_test",
+                "--wandb_mode", "disabled",
+                "--no_plots",
+            ]
+            if allow_cpu:
+                cmd.append("--allow_cpu")
+            subprocess.run(cmd, check=True)
+    print("  Check C PASSED | checkpoint + weights_visualization.png + LP/FT handoffs verified!", flush=True)
 
 
 def main():
@@ -327,6 +449,7 @@ def main():
     p.add_argument("--wandb_project", type=str, default="MuseLiDAR")
     p.add_argument("--wandb_mode", type=str, default="online", choices=["online", "offline", "disabled"])
     p.add_argument("--allow_cpu", action="store_true")
+    p.add_argument("--muselidar_e2e", action="store_true", help="Also run slow Check C subprocess E2E handoff")
     args = p.parse_args()
     run_smoke_test(args)
 

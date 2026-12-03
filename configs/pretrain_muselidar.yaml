@@ -1,0 +1,57 @@
+# MuseLiDAR Confidence-Weighted Hybrid 2D->3D Distillation on locked WI-48-256 (6,839,844 params)
+method: "muselidar"
+
+dataset:
+  version: "v1.0-trainval"
+  split: "pretrain"
+  dataroot: null
+
+model:
+  in_channels: 5
+  channels: 256
+  depth: 48
+  num_classes: 16
+  fov_min: [-50.0, -50.0, -5.0]
+  fov_max: [50.0, 50.0, 5.0]
+  resolution: 0.6
+  drop_path_prob: 0.2
+  layer_norm: true   # Parity with ScaLR Pillar 2: LayerNorm prevents BN shift under 2D->3D distillation
+  mask_out_of_fov: false
+  k_neighbors: 16
+
+muselidar:
+  teacher_name: "dinov2_vitb14"
+  img_size: [448, 798]
+  max_points: 20000
+  augment_3d: true
+  min_dist: 1.0
+  margin: 1
+  cam_mode: "all"            # "all" (6 cams) | "round_robin" (1 cam/scan)
+  mask_type: "sam31"         # "sam31" (cached .npz w/ SLIC fallback) | "slic"
+  mask_cache_dir: null       # null -> $MUSELIDAR_SAM31_CACHE or <scratch>/datasets/sam31_cache
+  sigma_z: 0.6
+  sigma_e: 4.0
+  fg_percentile: 15.0
+  w_min: 0.0
+  use_depth_weight: true
+  use_edge_weight: true
+  lambda_region: 0.1
+  tau: 0.07
+  slic_segments: 150
+  slic_compactness: 15.0
+
+train:
+  epochs: 15   # Matched 15-epoch SSL parity budget across BEVContrast / ScaLR / MuseLiDAR
+  warmup_epochs: 2
+  lr: 2.0e-3
+  lr_min: 1.0e-5
+  weight_decay: 3.0e-2
+  grad_accum_steps: 4
+  amp: true
+  grad_clip: 5.0
+  seed: 42
+
+logging:
+  output_root: "outputs"
+  wandb_project: "MuseLiDAR"
+  wandb_mode: "online"

@@ -455,6 +455,11 @@ def parse_args():
     p.add_argument("--num_workers", type=int, default=None)
     p.add_argument("--layer_norm", action="store_true", default=None)
     p.add_argument("--mask_out_of_fov", action="store_true", default=None)
+    p.add_argument(
+        "--no_amp",
+        action="store_true",
+        help="Disable CUDA AMP autocast/GradScaler and run in FP32",
+    )
     p.add_argument("--seed", type=int, default=None)
     p.add_argument("--wandb_project", type=str, default=None)
     p.add_argument("--wandb_entity", type=str, default=None, help="Shared W&B team/entity (or set WANDB_ENTITY)")
@@ -527,7 +532,7 @@ def main():
         max_points = args.max_points if args.max_points is not None else t_cfg.get("max_points", None)
         num_workers = args.num_workers if args.num_workers is not None else int(t_cfg.get("num_workers", 2))
         seed = args.seed if args.seed is not None else int(t_cfg.get("seed", 42))
-        amp_enabled = bool(t_cfg.get("amp", True))
+        amp_enabled = False if args.no_amp else bool(t_cfg.get("amp", True))
         grad_clip = float(t_cfg.get("grad_clip", 1.0))
 
         if max_points is None and batch_size > 1:
@@ -766,6 +771,10 @@ def main():
                 grad_clip=grad_clip,
                 is_distributed=is_dist,
             )
+            if not math.isfinite(train_loss):
+                raise RuntimeError(
+                    f"Non-finite train_loss={train_loss} at epoch {epoch}; aborting run."
+                )
 
             run_val = (epoch % val_every == 0) or (epoch == epochs)
             lr_now = optimizer.param_groups[0]["lr"]

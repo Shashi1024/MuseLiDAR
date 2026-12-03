@@ -3,6 +3,7 @@ __pycache__/
 *.py[cod]
 *$py.class
 .venv/
+.venv_sam3/
 *.egg-info/
 
 # Datasets & Archives (never commit)
@@ -31,5 +32,6 @@ meta-1-3-man.ipynb
 # Secrets & OS
 .netrc
 .env
+.hf_token
 .DS_Store
 scratch/

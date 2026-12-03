@@ -10,6 +10,8 @@ from .parallax_bleed import (
     detect_parallax_bleed,
     compute_frustum_weights,
     compute_frustum_weight_components,
+    compute_mask_edge_distance,
+    compute_mask_frustum_weights,
 )
 
 __all__ = [
@@ -22,4 +24,6 @@ __all__ = [
     "detect_parallax_bleed",
     "compute_frustum_weights",
     "compute_frustum_weight_components",
+    "compute_mask_edge_distance",
+    "compute_mask_frustum_weights",
 ]
