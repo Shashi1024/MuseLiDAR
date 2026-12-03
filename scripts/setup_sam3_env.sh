@@ -1,6 +1,7 @@
 #!/bin/bash
 # Isolated Python 3.12 environment setup for local Meta SAM 3 / SAM 3.1 (facebook/sam3.1).
-# Keeps the main MuseLiDAR .venv (Python 3.10 + torch 2.4.1+cu121) 100% untouched.
+# Supports incremental patching (skips wiping PyTorch CUDA if already healthy) and keeps
+# the main MuseLiDAR .venv (Python 3.10 + torch 2.4.1+cu121) 100% untouched.
 
 set -euo pipefail
 
@@ -49,23 +50,40 @@ else: print('cu121')
 fi
 
 VENV_DIR="$REPO_ROOT/.venv_sam3"
-echo "[SAM3 Env] Building isolated $VENV_DIR (Python 3.12, PyTorch index=$CUDA_TAG)..."
-uv python install 3.12
-uv venv --python 3.12 "$VENV_DIR"
-
 PY="$VENV_DIR/bin/python"
-uv pip install --python "$PY" --index-url "https://download.pytorch.org/whl/$CUDA_TAG" "$TORCH_SPEC" "$TV_SPEC"
+
+if [ -x "$PY" ] && "$PY" -c "import torch, torchvision, numpy; assert numpy.__version__.startswith('1.'); assert torch.cuda.is_available()" 2>/dev/null; then
+    echo "[SAM3 Env] Reusing existing CUDA torch + numpy 1.x in $VENV_DIR (fast incremental patch)."
+else
+    echo "[SAM3 Env] Building fresh $VENV_DIR (Python 3.12, PyTorch index=$CUDA_TAG)..."
+    uv python install 3.12
+    uv venv --clear --python 3.12 "$VENV_DIR"
+    uv pip install --python "$PY" --index-url "https://download.pytorch.org/whl/$CUDA_TAG" "$TORCH_SPEC" "$TV_SPEC"
+fi
+
 uv pip install --python "$PY" \
     "setuptools<75" "numpy==1.26.4" "timm>=1.0.17" "ftfy==6.1.1" "regex" \
     "iopath>=0.1.10" "typing_extensions" "huggingface_hub>=0.26.0" "einops" \
+    "pycocotools>=2.0.8" "psutil" "pandas==2.2.3" "scikit-learn" "hydra-core" "omegaconf" "cachetools" \
     "opencv-python-headless==4.11.0.86" "scikit-image==0.25.2" "scipy==1.15.3" \
     "matplotlib==3.10.9" "pillow>=11.0.0" "pyyaml==6.0.4" "tqdm" "pyquaternion==0.9.9"
 
-uv pip install --python "$PY" --no-deps "nuscenes-devkit==1.2.0" "git+https://github.com/facebookresearch/sam3.git"
+if ! "$PY" -c "from nuscenes.utils.splits import create_splits_scenes" 2>/dev/null; then
+    uv pip install --python "$PY" --no-deps "nuscenes-devkit==1.2.0"
+fi
+if ! "$PY" -c "import sam3" 2>/dev/null; then
+    uv pip install --python "$PY" --no-deps "git+https://github.com/facebookresearch/sam3.git"
+fi
 
-# Verify numpy stayed <2.0 and sam3 + torch work cleanly
+# Verify numpy stayed <2.0 and ALL deep SAM 3 / 3.1 + nuScenes runtime imports resolve cleanly
 "$PY" -c "
-import sys, numpy, torch, sam3, cv2, skimage
+import sys, numpy, torch, pycocotools, psutil, pandas, sklearn, cv2, skimage, timm, ftfy, hydra, omegaconf, cachetools
+from pycocotools import mask as _mask_util
+from nuscenes.nuscenes import NuScenes
+from nuscenes.utils.splits import create_splits_scenes
+from sam3 import build_sam3_image_model
+from sam3.model.sam3_image_processor import Sam3Processor
+from sam3.model_builder import build_sam3_multiplex_video_predictor, download_ckpt_from_hf
 print('[SAM3 Env OK] Python:', sys.version.split()[0], '| numpy:', numpy.__version__, '| torch:', torch.__version__, '| cuda_avail:', torch.cuda.is_available())
 assert numpy.__version__.startswith('1.'), f'Expected numpy 1.x, got {numpy.__version__}'
 if torch.cuda.is_available():

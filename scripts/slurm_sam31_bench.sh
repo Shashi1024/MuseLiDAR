@@ -87,10 +87,18 @@ python -u scripts/test_muselidar_parity.py --dataroot "$DATA_DIR"
 echo "=================================================================="
 echo "[2/5] Setup Isolated Python 3.12 SAM 3.1 Env (.venv_sam3)"
 echo "=================================================================="
-if [ ! -x "$REPO_ROOT/.venv_sam3/bin/python" ] || ! "$REPO_ROOT/.venv_sam3/bin/python" -c "import sam3, torch; assert torch.cuda.is_available()" 2>/dev/null; then
+if [ ! -x "$REPO_ROOT/.venv_sam3/bin/python" ] || ! "$REPO_ROOT/.venv_sam3/bin/python" -c "
+import torch, numpy, pycocotools, psutil, pandas, sklearn, hydra, omegaconf, cachetools
+from nuscenes.nuscenes import NuScenes
+from nuscenes.utils.splits import create_splits_scenes
+from sam3 import build_sam3_image_model
+from sam3.model.sam3_image_processor import Sam3Processor
+from sam3.model_builder import build_sam3_multiplex_video_predictor, download_ckpt_from_hf
+assert numpy.__version__.startswith('1.') and torch.cuda.is_available()
+" 2>/dev/null; then
     bash "$REPO_ROOT/scripts/setup_sam3_env.sh"
 else
-    echo "[SAM3 Env] Reusing healthy CUDA .venv_sam3"
+    echo "[SAM3 Env] Reusing healthy CUDA .venv_sam3 (all SAM 3.1 imports verified)"
 fi
 
 echo "=================================================================="
