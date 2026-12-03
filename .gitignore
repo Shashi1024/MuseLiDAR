@@ -9,6 +9,7 @@ __pycache__/
 # Datasets & Archives (never commit)
 datasets/
 .cache_archives/
+cache_parts/
 *.tar
 *.tar.gz
 *.tgz
