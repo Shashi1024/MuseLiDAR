@@ -25,8 +25,8 @@
    - **GPU 0:** `SAM 3.1 Video` Default (`bfloat16`, `hotstart=15`, `recond=16`, `score=0.40`) on `K=13` driving concepts vs `K=6` foreground concepts (measures frame `0..14` hotstart drop!).
    - **GPU 1:** `SAM 3.1 Video` Tuned (`hotstart=0`, `recond=4`, `score=0.40`) in **`bfloat16`** vs **`float16`** on RTX 2080 Ti (`sm_75`).
    - **GPU 2:** `SAM 3 Image` (`Sam3Processor`, single-pass ViT cache per frame + 13 prompts) at **`score=0.50`** vs **`score=0.35`** (`bf16` & `fp16`) — compares tiny-object recall (`pedestrian`, `bicycle`, `motorcycle`, `traffic cone`).
-   - **GPU 3:** `SAM 3.1 Video` with **`torch.compile=True`** (warmup + steady-state FPS/VRAM) + aggressive **`recond=2, score=0.35`**.
-   - **All 4 GPUs Concurrent (Phase 2):** Shards `scripts/cache_sam31_local.py --num_shards 4` across 4 scenes × 6 cameras (`~960` images) to measure real 4-GPU throughput (`img/s`), `.npz` disk size (`KB/img` -> total GB for `144,654` images), and 6-camera cache schema validity.
+   - **GPU 3:** `SAM 3 Image` **`torch.compile=True` (`fp16`)** (`sam3_img_comp_fp16`) + `SAM 3.1 Video` aggressive **`recond=2, score=0.35`** (`v31_recond2_s035`). *(Skipped compiling `SAM 3.1 Video` since it OOMs 11 GB 2080 Ti.)*
+   - **All 4 GPUs Concurrent (Phase 2):** Automatically takes the best practical Phase 1 winner (`SAM 3.1 Video` if `<=30h` on 4 GPUs, else fastest high-recall `fp16` config) and shards `scripts/cache_sam31_local.py --num_shards 4` across 4 scenes × 6 cameras (`~960` images) to measure real 4-GPU throughput (`img/s`), `.npz` disk size (`KB/img` -> total GB for `144,654` images), and 6-camera cache schema validity.
    - **Visual Plots:** Generates `outputs/sam31_benchmark_report/sam31_comparison_grid.png` (SLIC vs Default SAM 3.1 vs Tuned SAM 3.1 vs SAM 3 Image) and `sam31_benchmark_charts.png`.
 4. **`[4/5]` Real `SAM 3.1` `.npz` -> `MuseLiDAR` E2E Handoff:** Verifies 100% `.npz` cache hits from Phase 2, runs 2-epoch `pretrain_3d.py --method muselidar --mask_type sam31`, exports `weights_visualization.png`, and tests downstream `linear_probe` + `finetune` loading.
 
@@ -57,7 +57,7 @@ squeue -u $USER -o "%.8i %.12P %.10T %.8M %.8l %.12N %R"
 
 ### B. Submit the 4-GPU SAM 3.1 Benchmark Suite IMMEDIATELY (`ada-gw1`)
 
-Run this **exact** command (requests `--gres=gpu:4 -c 40 --mem-per-cpu=3000M --time=02:00:00` via `#SBATCH` headers — do NOT add `--nodelist` or memory overrides):
+Run this **exact** command (requests `--gres=gpu:4 -c 16 --mem-per-cpu=3000M --time=02:00:00` via `#SBATCH` headers for faster scheduling under Ada's shared `research` CPU cap — do NOT add `--nodelist` or memory overrides):
 ```bash
 cd /home2/$USER/MuseLiDAR
 J_BENCH=$(sbatch --parsable scripts/slurm_sam31_bench.sh)

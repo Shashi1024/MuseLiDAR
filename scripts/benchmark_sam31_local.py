@@ -249,6 +249,7 @@ def _run_image_bench(
     ckpt_path: str,
     dtype_str: str,
     score_thresh: float,
+    compile_model: bool = False,
     preview_save_dir: str | None = None,
     img_model=None,
 ) -> tuple[dict, object]:
@@ -262,8 +263,11 @@ def _run_image_bench(
         t_build = time.perf_counter()
         own_model = img_model is None
         if own_model:
-            img_model = build_sam3_image_model(checkpoint_path=ckpt_path, compile=False)
+            img_model = build_sam3_image_model(checkpoint_path=ckpt_path, compile=bool(compile_model))
         processor = Sam3Processor(img_model, confidence_threshold=float(score_thresh))
+        if compile_model and len(frame_paths) > 0:
+            # Warm up torch.compile graphs on 2 frames x 2 prompts so infer_s reflects steady state.
+            run_sam3_image_clip(processor, frame_paths[:2], concepts[:2], dtype_str=dtype_str)
         if torch.cuda.is_available():
             torch.cuda.synchronize()
         build_s = (time.perf_counter() - t_build) if own_model else 0.0
@@ -289,7 +293,7 @@ def _run_image_bench(
             build_s=build_s,
             peak_vram_mb=peak_vram,
             dtype_str=dtype_str,
-            extra={"score_thresh": score_thresh, "compile": False},
+            extra={"score_thresh": score_thresh, "compile": bool(compile_model)},
             preview_save_dir=preview_save_dir,
         )
         return rec, img_model
@@ -429,25 +433,35 @@ def run_worker(worker_id: int, spec_path: str, out_json: str, preview_dir: str):
             ckpt_path=ckpt_sam3,
             dtype_str="float16",
             score_thresh=0.35,
+            preview_save_dir=preview_dir,
             img_model=img_m,
         )
         results.append(r3)
+        r4, img_m = _run_image_bench(
+            tag="sam3_img_s035_k6_fp16",
+            frame_paths=frame_paths,
+            concepts=CORE_FG_CONCEPTS,
+            ckpt_path=ckpt_sam3,
+            dtype_str="float16",
+            score_thresh=0.35,
+            img_model=img_m,
+        )
+        results.append(r4)
         _free_model(img_m)
 
     elif worker_id == 3:
-        r1, pred_c = _run_video_bench(
-            tag="v31_compiled_bf16",
+        r1, img_c = _run_image_bench(
+            tag="sam3_img_comp_fp16",
             frame_paths=frame_paths,
             concepts=DRIVING_CONCEPTS,
-            ckpt_path=ckpt_sam31,
-            dtype_str="bfloat16",
-            hotstart_delay=0,
-            recondition_every=4,
-            score_thresh=0.40,
+            ckpt_path=ckpt_sam3,
+            dtype_str="float16",
+            score_thresh=0.35,
             compile_model=True,
+            preview_save_dir=preview_dir,
         )
         results.append(r1)
-        _free_model(pred_c)
+        _free_model(img_c)
 
         r2, pred_r2 = _run_video_bench(
             tag="v31_recond2_s035",
@@ -574,7 +588,31 @@ def generate_summary_charts(records: list[dict], shard_info: dict, out_png: str)
     plt.close(fig)
 
 
-def run_sharded_caching_benchmark(args, gpus: list[dict], gpu_tokens: list[str]) -> dict:
+def _select_phase2_config(records: list[dict]) -> dict:
+    """Chooses best practical K=13 Phase 1 winner (prefers SAM 3.1 Video if <=24h on 4 GPUs, else fastest high-recall)."""
+    cands = [
+        r for r in records
+        if r.get("status") == "ok"
+        and r.get("num_concepts", 0) >= len(DRIVING_CONCEPTS)
+        and r.get("est_full_144k_hours_4gpu", 999.0) <= 30.0
+    ]
+    vid_fast = [r for r in cands if r.get("backend") == "sam31_video" and r.get("hotstart_delay", 15) == 0]
+    if vid_fast:
+        return max(vid_fast, key=lambda r: (r.get("tiny_fg_masks", 0), r.get("img_per_s", 0.0)))
+    if cands:
+        return max(cands, key=lambda r: (round(r.get("tiny_fg_masks", 0) * 1.5 + r.get("sam_coverage_pct", 0.0), 1), r.get("img_per_s", 0.0)))
+    return {
+        "tag": "fallback_sam3_img_fp16",
+        "backend": "sam3_image",
+        "dtype": "float16",
+        "score_thresh": 0.35,
+        "compile": False,
+        "hotstart_delay": 0,
+        "recondition_every": 4,
+    }
+
+
+def run_sharded_caching_benchmark(args, gpus: list[dict], gpu_tokens: list[str], records: list[dict]) -> dict:
     """Runs Phase 2: Real 4-GPU concurrent `cache_sam31_local.py` across 4 scenes (6 cameras each)."""
     n_shards = min(args.num_gpus, max(len(gpu_tokens), 1))
     os.makedirs(args.cache_out_dir, exist_ok=True)
@@ -583,10 +621,12 @@ def run_sharded_caching_benchmark(args, gpus: list[dict], gpu_tokens: list[str])
         if fn.endswith(".npz"):
             os.remove(os.path.join(args.cache_out_dir, fn))
 
+    p2_cfg = _select_phase2_config(records)
     print("\n" + "=" * 88, flush=True)
     print(
-        f"PHASE 2: {n_shards}-GPU Concurrent Sharded Caching ({args.shard_scenes} scenes x 6 cams, "
-        f"sam31_video hotstart=0 recond=4 bf16)",
+        f"PHASE 2: {n_shards}-GPU Concurrent Sharded Caching ({args.shard_scenes} scenes x 6 cams | "
+        f"selected={p2_cfg['tag']} backend={p2_cfg['backend']} dtype={p2_cfg['dtype']} "
+        f"score={p2_cfg.get('score_thresh', 0.4)} compile={p2_cfg.get('compile', False)})",
         flush=True,
     )
     print("=" * 88, flush=True)
@@ -604,15 +644,17 @@ def run_sharded_caching_benchmark(args, gpus: list[dict], gpu_tokens: list[str])
             "--split", "pretrain",
             "--dataroot", args.dataroot,
             "--out_dir", args.cache_out_dir,
-            "--backend", "sam31_video",
-            "--dtype", "bfloat16",
-            "--hotstart_delay", "0",
-            "--recondition_every", "4",
-            "--score_thresh", "0.40",
+            "--backend", str(p2_cfg["backend"]),
+            "--dtype", str(p2_cfg["dtype"]),
+            "--hotstart_delay", str(p2_cfg.get("hotstart_delay", 0)),
+            "--recondition_every", str(p2_cfg.get("recondition_every", 4)),
+            "--score_thresh", str(p2_cfg.get("score_thresh", 0.35)),
             "--num_shards", str(n_shards),
             "--shard_id", str(s_id),
             "--max_scenes", str(args.shard_scenes),
         ]
+        if p2_cfg.get("compile", False):
+            cmd.append("--compile")
         procs.append((s_id, subprocess.Popen(cmd, env=env)))
 
     failures = []
@@ -656,6 +698,7 @@ def run_sharded_caching_benchmark(args, gpus: list[dict], gpu_tokens: list[str])
 
     info = {
         "status": "ok" if not failures and len(npz_files) > 0 else "error",
+        "selected_config": p2_cfg["tag"],
         "num_shards": n_shards,
         "scenes_cached": args.shard_scenes,
         "num_npz_written": len(npz_files),
@@ -786,7 +829,7 @@ def main():
             with open(w_out, "r") as f:
                 records.extend(json.load(f))
 
-    shard_info = run_sharded_caching_benchmark(args, gpus, gpu_tokens)
+    shard_info = run_sharded_caching_benchmark(args, gpus, gpu_tokens, records)
 
     grid_png = os.path.join(args.report_dir, "sam31_comparison_grid.png")
     charts_png = os.path.join(args.report_dir, "sam31_benchmark_charts.png")

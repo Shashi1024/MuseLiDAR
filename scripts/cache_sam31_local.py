@@ -2,6 +2,7 @@
 
 import argparse
 from contextlib import nullcontext
+import inspect
 import json
 import os
 import sys
@@ -192,6 +193,15 @@ def build_sam31_video_predictor_configured(
     )
     predictor.default_output_prob_thresh = float(score_thresh)
     dm = predictor.model
+    orig_init_state = dm.init_state
+    accepted_init = set(inspect.signature(orig_init_state).parameters.keys())
+    if "offload_state_to_cpu" not in accepted_init or "video_loader_type" not in accepted_init:
+        def _compat_init_state(*args, **kwargs):
+            filtered = {k: v for k, v in kwargs.items() if k in accepted_init}
+            return orig_init_state(*args, **filtered)
+
+        dm.init_state = _compat_init_state
+
     dm.score_threshold_detection = float(score_thresh)
     dm.hotstart_delay = int(hotstart_delay)
     dm.recondition_every_nth_frame = int(recondition_every)
@@ -205,6 +215,13 @@ def build_sam31_video_predictor_configured(
             predictor.bf16_context.__exit__(None, None, None)
         predictor.bf16_context = torch.autocast(device_type="cuda", dtype=torch.float16)
         predictor.bf16_context.__enter__()
+        orig_add_prompt = dm.add_prompt
+
+        def _fp16_add_prompt(*args, **kwargs):
+            with torch.autocast(device_type="cuda", dtype=torch.float16):
+                return orig_add_prompt(*args, **kwargs)
+
+        dm.add_prompt = _fp16_add_prompt
     return predictor
 
 
@@ -232,7 +249,12 @@ def run_sam31_video_clip(
                 )
                 c_total = 0
                 for resp in predictor.handle_stream_request(
-                    {"type": "propagate_in_video", "session_id": session_id}
+                    {
+                        "type": "propagate_in_video",
+                        "session_id": session_id,
+                        "propagation_direction": "forward",
+                        "start_frame_index": 0,
+                    }
                 ):
                     f_i = int(resp["frame_index"])
                     out = resp["outputs"]
