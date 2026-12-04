@@ -13,7 +13,7 @@ from data.dataset import NUSCENES_16_NAMES
 
 
 def _sanitize_tls_env_for_compute_node():
-    """Removes RHEL SSL_CERT_FILE inherited from ada-gw1 when running on Ubuntu compute nodes."""
+    """Removes inherited RHEL CA bundle overrides when running on Ubuntu compute nodes."""
     for var in ("SSL_CERT_FILE", "NODE_EXTRA_CA_CERTS"):
         val = os.environ.get(var)
         if val and not os.path.exists(val):

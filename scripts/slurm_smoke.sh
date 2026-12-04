@@ -13,7 +13,7 @@
 
 set -euo pipefail
 
-# Unset RHEL CA cert paths inherited from ada-gw1 so Ubuntu compute nodes can reach api.wandb.ai & nuscenes.org
+# Unset inherited CA cert paths from login node so Ubuntu compute nodes have HTTPS access
 unset SSL_CERT_FILE NODE_EXTRA_CA_CERTS
 
 # 3-Tier Ada Caches (never bloat /home2)

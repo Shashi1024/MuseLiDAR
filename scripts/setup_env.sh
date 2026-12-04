@@ -1,6 +1,6 @@
 #!/bin/bash
-# One-command Python 3.10 + CUDA 12.1 virtual environment setup for Ada HPC (ada-gw1).
-# Keeps download caches in /tmp to protect your 50 GB /home2 quota.
+# One-command Python 3.10 + CUDA 12.1 virtual environment setup via uv.
+# Keeps download caches in /tmp to avoid bloating $HOME.
 
 set -euo pipefail
 
