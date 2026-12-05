@@ -9,16 +9,16 @@ Official implementation and controlled benchmark repository for **MuseLiDAR**, e
 
 ## 1. Key Results on nuScenes Validation (6,019 Scans)
 
-All controlled **WaffleIron-48-256** SSL pretraining tracks share the identical 600-scene unlabeled split (`24,109` scans, SHA-256 prefix `af1c6d42b8ed9a15`) and a matched **15-epoch** pretraining budget on $4\times$ NVIDIA RTX 2080 Ti (effective batch size 4).
+All controlled **WaffleIron-48-256** SSL pretraining tracks share the identical 600-scene unlabeled split (`24,109` scans, SHA-256 prefix `af1c6d42b8ed9a15`) and a matched **15-epoch** pretraining budget on 4 GPUs (effective batch size 4).
 
-| Track | Backbone | Pretraining | Linear Probe | 1% FT (283 scans) | 10% FT (2,817 scans) | 100% FT (28,130 scans) |
+| Track | Backbone | Pretraining | Linear Probe (20 ep) | 1% FT (45 ep) | 10% FT (45 ep) | 100% FT (20 ep) |
 | :--- | :--- | :--- | :---: | :---: | :---: | :---: |
-| Random Init | WaffleIron-48-256 | None | 11.94% | 30.00% | 57.43% | 74.16% |
-| BEVContrast | WaffleIron-48-256 | 15 ep (3D InfoNCE) | 30.30% | 30.98% | 57.08% | **74.46%** |
-| ScaLR | WaffleIron-48-256 | 15 ep (DINOv2 ViT-B/14) | **62.54%** | **45.36%** | **61.14%** | 73.95% |
-| MuseLiDAR | WaffleIron-48-256 | SAM 3 + DINOv2 (Bleed-aware) | *Ep 11/15 running* | *pending* | *pending* | *pending* |
+| Random Init | WaffleIron-48-256 (`ln=False`) | None | 11.94% *(11.84)* | 30.00% *(28.61)* | 57.43% *(57.43)* | 74.16% *(74.16)* |
+| BEVContrast | WaffleIron-48-256 (`ln=False`) | 15 ep (3D InfoNCE) | 30.30% *(30.30)* | 30.98% *(29.94)* | 57.08% *(57.08)* | 74.46% *(74.46)* |
+| ScaLR | WaffleIron-48-256 (`ln=True`) | 15 ep (DINOv2 ViT-B/14) | 62.54% *(62.51)* | 45.36% *(44.51)* | 61.14% *(60.76)* | 73.95% *(73.95)* |
+| **MuseLiDAR** | WaffleIron-48-256 (`ln=True`) | 15 ep (SAM 3 + DINOv2) | **64.40%** *(64.34)* | **46.15%** *(44.23)* | **61.95%** *(61.95)* | **75.71%** *(75.71)* |
 
-*(Live training telemetry and curves are logged on [Weights & Biases](https://wandb.ai/shashi-org1-iiith/MuseLiDAR).)*
+*Notes:* Entries report best validation checkpoint mIoU (`val_every=5`) with final-epoch mIoU in parentheses (`seed=42`). `1%` fine-tuning peaks around Epoch 5 before overfitting 7 scenes. `MuseLiDAR` prompts `SAM 3` with 13 driving concepts aligned to nuScenes categories alongside depth/edge trust weighting and region InfoNCE. Live curves are logged on [Weights & Biases](https://wandb.ai/shashi-org1-iiith/MuseLiDAR).
 
 ---
 
@@ -48,6 +48,7 @@ MuseLiDAR/
     ├── pretrain_3d.py        # SSL pretraining CLI (bevcontrast, scalr, muselidar)
     ├── train_downstream.py   # Downstream fine-tuning & linear probing CLI
     ├── cache_sam31_local.py  # Distributed offline SAM 3 + SLIC (.npz) mask cache generator
+    ├── benchmark_sam31_local.py # Local SAM 3 vs SAM 3.1 speed/VRAM/coverage benchmark
     └── plot_run.py           # High-DPI mIoU, per-class IoU, and BEV error visualization
 ```
 
@@ -96,7 +97,7 @@ python scripts/test_muselidar_parity.py --dataroot /path/to/datasets/nuscenes
 
 ## 6. Reproducing Training & Evaluation
 
-All commands below assume `--dataroot /path/to/datasets/nuscenes` (or `export MUSELIDAR_DATA_ROOT=/path/to/datasets/nuscenes`). Multi-GPU DDP works via `torchrun --standalone --nproc_per_node=4`.
+All commands below assume `--dataroot /path/to/datasets/nuscenes` (or `export MUSELIDAR_DATA_ROOT=/path/to/datasets/nuscenes`). When running `configs/10pct.yaml`, `configs/100pct.yaml`, or `configs/linprob.yaml` with 4-GPU `torchrun`, pass `--batch_size 1 --grad_accum_steps 1` to keep effective batch size `4`.
 
 ### A. Track 1: Supervised Random Init Baselines
 ```bash
@@ -107,10 +108,12 @@ python scripts/train_downstream.py --config configs/1pct.yaml --exp_name wi48_ra
 python scripts/train_downstream.py --config configs/10pct.yaml --exp_name wi48_random_10pct
 
 # 100% Fine-Tuning (700 scenes / 28,130 scans, 20 epochs)
-torchrun --standalone --nproc_per_node=4 scripts/train_downstream.py --config configs/100pct.yaml --exp_name wi48_random_100pct
+torchrun --standalone --nproc_per_node=4 scripts/train_downstream.py \
+  --config configs/100pct.yaml --batch_size 1 --grad_accum_steps 1 --exp_name wi48_random_100pct
 
 # Frozen Linear Probe (100% labels, 20 epochs)
-torchrun --standalone --nproc_per_node=4 scripts/train_downstream.py --config configs/linprob.yaml --exp_name wi48_random_linprob
+torchrun --standalone --nproc_per_node=4 scripts/train_downstream.py \
+  --config configs/linprob.yaml --batch_size 1 --grad_accum_steps 1 --exp_name wi48_random_linprob
 ```
 
 ### B. Track 2: BEVContrast (3D-Only SSL Pretraining)
@@ -119,9 +122,9 @@ torchrun --standalone --nproc_per_node=4 scripts/train_downstream.py --config co
 torchrun --standalone --nproc_per_node=4 scripts/pretrain_3d.py \
   --config configs/pretrain_bevcontrast.yaml --exp_name bevcontrast_wi48_pretrain
 
-# 2. Downstream evaluation (repeat for configs/1pct.yaml, configs/10pct.yaml, configs/100pct.yaml, configs/linprob.yaml)
-python scripts/train_downstream.py \
-  --config configs/1pct.yaml \
+# 2. Downstream evaluation (add --batch_size 1 --grad_accum_steps 1 if running 4-GPU DDP)
+torchrun --standalone --nproc_per_node=4 scripts/train_downstream.py \
+  --config configs/1pct.yaml --batch_size 1 --grad_accum_steps 1 \
   --pretrained_ckpt outputs/bevcontrast_wi48_pretrain/ckpts/pretrained_backbone.pth \
   --exp_name wi48_bevcontrast_1pct
 ```
@@ -135,8 +138,8 @@ torchrun --standalone --nproc_per_node=4 scripts/pretrain_3d.py \
   --config configs/pretrain_scalr.yaml --exp_name scalr_wi48_pretrain
 
 # 2. Downstream evaluation (repeat for 1pct.yaml, 10pct.yaml, 100pct.yaml, linprob.yaml)
-python scripts/train_downstream.py \
-  --config configs/1pct.yaml \
+torchrun --standalone --nproc_per_node=4 scripts/train_downstream.py \
+  --config configs/1pct.yaml --batch_size 1 --grad_accum_steps 1 \
   --layer_norm \
   --pretrained_ckpt outputs/scalr_wi48_pretrain/ckpts/pretrained_backbone.pth \
   --exp_name wi48_scalr_1pct
@@ -158,7 +161,14 @@ python scripts/train_downstream.py \
      --mask_cache_dir /path/to/sam31_cache \
      --exp_name muselidar_wi48_pretrain
    ```
-3. **Evaluate Downstream (`LP`, `1%`, `10%`, `100%`):** pass `--layer_norm --pretrained_ckpt outputs/muselidar_wi48_pretrain/ckpts/pretrained_backbone.pth`.
+3. **Evaluate Downstream (`LP`, `1%`, `10%`, `100%`):**
+   ```bash
+   torchrun --standalone --nproc_per_node=4 scripts/train_downstream.py \
+     --config configs/1pct.yaml --batch_size 1 --grad_accum_steps 1 \
+     --layer_norm \
+     --pretrained_ckpt outputs/muselidar_wi48_pretrain/ckpts/pretrained_backbone.pth \
+     --exp_name wi48_muselidar_1pct
+   ```
 
 ---
 
@@ -166,6 +176,6 @@ python scripts/train_downstream.py \
 
 ```bash
 python scripts/plot_run.py \
-  --exp_dirs outputs/wi48_random_100pct outputs/wi48_bevcontrast_100pct outputs/wi48_scalr_100pct \
+  --exp_dirs outputs/wi48_random_100pct outputs/wi48_bevcontrast_100pct outputs/wi48_scalr_100pct outputs/wi48_muselidar_100pct \
   --compare_out outputs/comparison_miou.png
 ```
