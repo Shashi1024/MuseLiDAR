@@ -41,6 +41,7 @@ scratch/
 AGENTS.md
 FRIEND_RUNBOOK.md
 BENCHMARKS_AND_CONFIGS.md
+STORAGE_ARCHIVE_AND_REVERT.md
 final_submission_bundle_rahul/
 report_overleaf/
 scripts/generate_report_assets.py
