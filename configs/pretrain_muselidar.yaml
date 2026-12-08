@@ -20,7 +20,9 @@ model:
   k_neighbors: 16
 
 muselidar:
-  teacher_name: "dinov2_vitb14"
+  teacher_type: "sam3"       # Frozen SAM 3 image-backbone FPN features; no DINOv2 targets
+  sam3_checkpoint: null      # Optional local sam3.pt path; null downloads from Hugging Face
+  sam3_resolution: 1008
   img_size: [448, 798]
   max_points: 20000
   augment_3d: true

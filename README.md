@@ -40,10 +40,10 @@ MuseLiDAR/
 │   └── muselidar_loss.py     # Frustum-weighted point distillation + SAM3/SLIC region InfoNCE
 ├── models/
 │   ├── waffleiron.py         # Canonical WaffleIron-48-256 (6,839,844 params)
-│   └── teachers_2d.py        # Frozen DINOv2 ViT-B/14 feature extractor & SLIC helpers
+│   └── teachers_2d.py        # Frozen DINOv2 and SAM 3 image-backbone feature extractors
 └── scripts/
     ├── setup_env.sh          # One-command Python 3.10 + PyTorch 2.4.1+cu121 setup via uv
-    ├── setup_sam3_env.sh     # Optional isolated Python 3.12 env for SAM 3 local mask caching
+    ├── setup_sam3_env.sh     # Isolated Python 3.12 env for SAM 3 feature training and mask caching
     ├── smoke_test.py         # End-to-end projection, parity, and training smoke gate
     ├── pretrain_3d.py        # SSL pretraining CLI (bevcontrast, scalr, muselidar)
     ├── train_downstream.py   # Downstream fine-tuning & linear probing CLI
@@ -145,7 +145,7 @@ torchrun --standalone --nproc_per_node=4 scripts/train_downstream.py \
   --exp_name wi48_scalr_1pct
 ```
 
-### D. Track 4: MuseLiDAR (SAM 3 + Parallax-Bleed-Aware Distillation)
+### D. Track 4: MuseLiDAR (SAM 3 Features + Parallax-Bleed-Aware Distillation)
 1. **Optional Offline SAM 3 + SLIC Mask Caching** (caches all `144,654` training camera frames into `.npz` files; requires Meta `sam3.pt` checkpoint):
    ```bash
    bash scripts/setup_sam3_env.sh
@@ -154,13 +154,23 @@ torchrun --standalone --nproc_per_node=4 scripts/train_downstream.py \
      --checkpoint_path /path/to/sam3.pt --out_dir /path/to/sam31_cache \
      --dtype float16 --compile --score_thresh 0.35
    ```
-2. **Pretrain MuseLiDAR** (`configs/pretrain_muselidar.yaml`; falls back cleanly to SLIC if `--mask_type slic` or no mask cache is supplied):
+2. **Pretrain MuseLiDAR using frozen SAM 3 image features** (`configs/pretrain_muselidar.yaml` selects `teacher_type: sam3`; the 3D WaffleIron student is trained, while SAM 3 is frozen). SAM 3 features are extracted online, so use the isolated SAM3 environment and a GPU job. On ADA, from the repository root:
    ```bash
-   torchrun --standalone --nproc_per_node=4 scripts/pretrain_3d.py \
-     --config configs/pretrain_muselidar.yaml \
+   bash scripts/setup_sam3_env.sh
+   # Authenticate once after accepting the SAM 3 model terms on Hugging Face:
+   .venv_sam3/bin/hf auth login
+   # Download the gated checkpoint to shared scratch, then pass its path to the job.
+   mkdir -p /scratch/$USER/checkpoints
+   .venv_sam3/bin/hf download facebook/sam3 sam3.pt \
+     --local-dir /scratch/$USER/checkpoints
+   export SAM3_CHECKPOINT=/scratch/$USER/checkpoints/sam3.pt
+   sbatch --export=ALL,MUSELIDAR_VENV=/home2/$USER/MuseLiDAR/.venv_sam3 \
+     scripts/slurm_pretrain.sh configs/pretrain_muselidar.yaml \
+     --sam3_checkpoint "$SAM3_CHECKPOINT" \
      --mask_cache_dir /path/to/sam31_cache \
-     --exp_name muselidar_wi48_pretrain
+     --exp_name muselidar_sam3_only_wi48_pretrain
    ```
+   `--sam3_checkpoint` is optional if the job has Hugging Face access and authentication; in that case, omit it and the configured model download is used. SAM masks remain useful for MuseLiDAR's region loss and confidence weighting, but no DINOv2 features are loaded or used. The existing results table above is from the earlier SAM-mask + DINOv2-feature setup; this SAM3-feature-only run is a new experiment.
 3. **Evaluate Downstream (`LP`, `1%`, `10%`, `100%`):**
    ```bash
    torchrun --standalone --nproc_per_node=4 scripts/train_downstream.py \

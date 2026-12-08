@@ -163,6 +163,66 @@ class DINOv2Teacher(nn.Module):
         return feat_map
 
 
+class SAM3Teacher(nn.Module):
+    """Frozen SAM 3 image-backbone teacher returning its final 256-channel FPN map."""
+
+    def __init__(
+        self,
+        checkpoint_path: str | None = None,
+        resolution: int = 1008,
+        device: torch.device | str = "cuda",
+    ):
+        super().__init__()
+        from sam3 import build_sam3_image_model
+        from sam3.model.sam3_image_processor import Sam3Processor
+
+        model = build_sam3_image_model(
+            checkpoint_path=checkpoint_path,
+            load_from_HF=checkpoint_path is None,
+            device=device,
+        )
+        processor = Sam3Processor(model, resolution=int(resolution), device=str(device))
+        self.backbone = model.backbone
+        self.backbone.language_backbone = None
+        self.image_transform = processor.transform
+        self.out_dim = 256
+        self.eval()
+        self._freeze()
+
+    def _freeze(self):
+        self.backbone.eval()
+        for parameter in self.backbone.parameters():
+            parameter.requires_grad = False
+
+    def train(self, mode: bool = True):
+        """Permanently enforces eval mode on the frozen SAM 3 image backbone."""
+        super().train(False)
+        self._freeze()
+        return self
+
+    @torch.no_grad()
+    def forward(self, images: torch.Tensor) -> torch.Tensor:
+        """Returns dense SAM 3 image features shaped `(B, 256, H_feat, W_feat)`."""
+        if images.ndim != 4 or images.shape[1] != 3:
+            raise ValueError(f"Expected images shaped (B, 3, H, W), got {tuple(images.shape)}")
+
+        device = next(self.backbone.parameters()).device
+        feat_maps = []
+        for image in images:
+            processed = self.image_transform(image.to(device)).unsqueeze(0)
+            backbone_out = self.backbone.forward_image(processed)
+            feat_map = backbone_out["backbone_fpn"][-1]
+            if hasattr(feat_map, "tensors"):
+                feat_map = feat_map.tensors
+            if feat_map.ndim != 4 or feat_map.shape[1] != self.out_dim:
+                raise ValueError(
+                    "Expected SAM 3 final FPN features shaped (1, 256, H, W), "
+                    f"got {tuple(feat_map.shape)}"
+                )
+            feat_maps.append(feat_map)
+        return torch.cat(feat_maps, dim=0)
+
+
 def prepare_camera_tensor(image_np: np.ndarray) -> torch.Tensor:
     """Converts `(H, W, 3)` uint8 image array cleanly to `(3, H, W)` uint8 tensor."""
     arr = np.ascontiguousarray(image_np.transpose(2, 0, 1))

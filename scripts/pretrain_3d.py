@@ -40,7 +40,7 @@ from losses.bevcontrast_loss import (
 )
 from losses.muselidar_loss import MuseLiDARLoss
 from losses.scalr_loss import ScaLRLoss, ScaLRProjectionHead
-from models.teachers_2d import DINOv2Teacher, round_to_stride, sample_2d_features
+from models.teachers_2d import DINOv2Teacher, SAM3Teacher, round_to_stride, sample_2d_features
 from scripts.train_downstream import (
     assert_canonical_backbone,
     build_model,
@@ -589,7 +589,7 @@ def _init_wandb_safe(project: str, exp_name: str, metadata: dict, mode: str, ent
 
 
 def _compute_scalr_targets(
-    teacher: DINOv2Teacher,
+    teacher: nn.Module,
     batch: dict,
     device: torch.device,
     use_amp: bool,
@@ -667,6 +667,7 @@ def parse_args():
     p.add_argument("--tau", type=float, default=None)
     p.add_argument("--mask_type", type=str, default=None, choices=["sam31", "slic"])
     p.add_argument("--mask_cache_dir", type=str, default=None)
+    p.add_argument("--sam3_checkpoint", type=str, default=None)
     p.add_argument("--cam_mode", type=str, default=None, choices=["all", "round_robin", "random_1"])
     p.add_argument("--use_depth_weight", action=argparse.BooleanOptionalAction, default=None)
     p.add_argument("--use_edge_weight", action=argparse.BooleanOptionalAction, default=None)
@@ -713,6 +714,7 @@ def main():
                 ("tau", args.tau),
                 ("mask_type", args.mask_type),
                 ("mask_cache_dir", args.mask_cache_dir),
+                ("sam3_checkpoint", args.sam3_checkpoint),
                 ("cam_mode", args.cam_mode),
                 ("use_depth_weight", args.use_depth_weight),
                 ("use_edge_weight", args.use_edge_weight),
@@ -788,14 +790,37 @@ def main():
         teacher = None
         if method in ("scalr", "muselidar"):
             m_src = mu_cfg if method == "muselidar" else s_cfg
-            teacher_name = m_src.get("teacher_name", "dinov2_vitb14")
-            img_size = tuple(m_src.get("img_size", (448, 798)))
+            teacher_type = str(m_src.get("teacher_type", "dinov2")).lower()
+            if teacher_type not in ("dinov2", "sam3"):
+                raise ValueError(
+                    f"Unsupported {method} teacher_type '{teacher_type}'; expected 'dinov2' or 'sam3'."
+                )
             # Download/load on rank 0 first so multi-GPU ranks never race on $TORCH_HOME hub cache.
             if is_main:
-                teacher = DINOv2Teacher(model_name=teacher_name, img_size=img_size).to(device)
+                if teacher_type == "sam3":
+                    teacher = SAM3Teacher(
+                        checkpoint_path=m_src.get("sam3_checkpoint"),
+                        resolution=int(m_src.get("sam3_resolution", 1008)),
+                        device=device,
+                    ).to(device)
+                elif teacher_type == "dinov2":
+                    teacher_name = m_src.get("teacher_name", "dinov2_vitb14")
+                    img_size = tuple(m_src.get("img_size", (448, 798)))
+                    teacher = DINOv2Teacher(model_name=teacher_name, img_size=img_size).to(device)
             barrier(is_dist)
             if not is_main:
-                teacher = DINOv2Teacher(model_name=teacher_name, img_size=img_size).to(device)
+                if teacher_type == "sam3":
+                    teacher = SAM3Teacher(
+                        checkpoint_path=m_src.get("sam3_checkpoint"),
+                        resolution=int(m_src.get("sam3_resolution", 1008)),
+                        device=device,
+                    ).to(device)
+                else:
+                    teacher_name = m_src.get("teacher_name", "dinov2_vitb14")
+                    img_size = tuple(m_src.get("img_size", (448, 798)))
+                    teacher = DINOv2Teacher(model_name=teacher_name, img_size=img_size).to(device)
+            if teacher is None:
+                raise RuntimeError(f"Failed to initialize the {teacher_type} teacher.")
             proj_head = ScaLRProjectionHead(
                 in_channels=int(m_cfg["channels"]),
                 out_channels=teacher.out_dim,
@@ -1003,6 +1028,8 @@ def main():
 
                 step_lpoint, step_lregion = 0.0, 0.0
                 if method == "muselidar":
+                    if teacher is None:
+                        raise RuntimeError("MuseLiDAR training requires an initialized 2D teacher.")
                     pts = batch["pts"].to(device, non_blocking=True)
                     neigh = batch["neigh"].to(device, non_blocking=True)
                     p_idx, q_teacher, p_w, p_mids = _compute_scalr_targets(
@@ -1036,6 +1063,8 @@ def main():
                         else:
                             scaled.backward()
                 elif method == "scalr":
+                    if teacher is None:
+                        raise RuntimeError("ScaLR training requires an initialized 2D teacher.")
                     pts = batch["pts"].to(device, non_blocking=True)
                     neigh = batch["neigh"].to(device, non_blocking=True)
                     p_idx, q_teacher = _compute_scalr_targets(teacher, batch, device, use_amp=use_amp)

@@ -37,7 +37,8 @@ mkdir -p "$TORCH_HOME" "$HF_HOME" "$WANDB_DIR" "$WANDB_CACHE_DIR" "$MPLCONFIGDIR
 REPO_ROOT="/home2/$USER/MuseLiDAR"
 mkdir -p "$REPO_ROOT/logs"
 cd "$REPO_ROOT"
-source "$REPO_ROOT/.venv/bin/activate"
+VENV_DIR="${MUSELIDAR_VENV:-$REPO_ROOT/.venv}"
+source "$VENV_DIR/bin/activate"
 
 if ! python -c "from utils.distributed import cli_cuda_preflight; cli_cuda_preflight()"; then
     nvidia-smi 2>&1 || true
@@ -87,7 +88,7 @@ if [ "${#SHARD_TARS[@]}" -gt 0 ]; then
 fi
 
 export MUSELIDAR_DATA_ROOT="$DATA_DIR"
-echo "[Run] Pretraining config=$CONFIG_PATH on $(hostname) (GPUs=$NPROC) with dataroot=$DATA_DIR"
+echo "[Run] Pretraining config=$CONFIG_PATH on $(hostname) (GPUs=$NPROC, venv=$VENV_DIR) with dataroot=$DATA_DIR"
 if [ "$NPROC" -gt 1 ]; then
     torchrun --standalone --nproc_per_node="$NPROC" scripts/pretrain_3d.py --config "$CONFIG_PATH" --dataroot "$DATA_DIR" "$@"
 else
