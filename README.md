@@ -159,13 +159,14 @@ torchrun --standalone --nproc_per_node=4 scripts/train_downstream.py \
    bash scripts/setup_sam3_env.sh
    # Authenticate once after accepting the SAM 3 model terms on Hugging Face:
    .venv_sam3/bin/hf auth login
-   # Use the writable per-user scratch selected for this ADA host.
-   SCRATCH_BASE=$(bash scripts/resolve_scratch_dir.sh)
-   echo "Using scratch: $SCRATCH_BASE"
-   mkdir -p "$SCRATCH_BASE/checkpoints"
+   # Authenticate W&B as well if online dashboard logging is desired:
+   .venv_sam3/bin/wandb login
+   # The ADA gateway may not mount node-local scratch; keep this checkpoint on shared /home2.
+   CHECKPOINT_DIR="/home2/$USER/checkpoints"
+   mkdir -p "$CHECKPOINT_DIR"
    .venv_sam3/bin/hf download facebook/sam3 sam3.pt \
-     --local-dir "$SCRATCH_BASE/checkpoints"
-   export SAM3_CHECKPOINT="$SCRATCH_BASE/checkpoints/sam3.pt"
+     --local-dir "$CHECKPOINT_DIR"
+   export SAM3_CHECKPOINT="$CHECKPOINT_DIR/sam3.pt"
    sbatch --export=ALL,MUSELIDAR_VENV=/home2/$USER/MuseLiDAR/.venv_sam3 \
      scripts/slurm_pretrain.sh configs/pretrain_muselidar.yaml \
      --sam3_checkpoint "$SAM3_CHECKPOINT" \

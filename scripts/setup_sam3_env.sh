@@ -66,7 +66,7 @@ fi
 uv pip install --python "$PY" --no-deps "timm>=1.0.17"
 
 uv pip install --python "$PY" \
-    "setuptools<75" "numpy==1.26.4" "safetensors" "ftfy==6.1.1" "regex" \
+    "setuptools<75" "numpy==1.26.4" "safetensors" "wandb==0.31.2" "ftfy==6.1.1" "regex" \
     "iopath>=0.1.10" "typing_extensions" "huggingface_hub>=0.26.0" "einops" \
     "pycocotools>=2.0.8" "psutil" "pandas==2.2.3" "scikit-learn" "hydra-core" "omegaconf" "cachetools" \
     "opencv-python-headless==4.11.0.86" "scikit-image==0.25.2" "scipy==1.15.3" \
@@ -81,7 +81,7 @@ fi
 
 # Verify numpy stayed <2.0 and ALL deep SAM 3 / 3.1 + nuScenes runtime imports resolve cleanly
 "$PY" -c "
-import sys, numpy, torch, pycocotools, psutil, pandas, sklearn, cv2, skimage, timm, ftfy, hydra, omegaconf, cachetools
+import sys, numpy, torch, pycocotools, psutil, pandas, sklearn, cv2, skimage, timm, ftfy, hydra, omegaconf, cachetools, wandb
 from pycocotools import mask as _mask_util
 from nuscenes.nuscenes import NuScenes
 from nuscenes.utils.splits import create_splits_scenes
