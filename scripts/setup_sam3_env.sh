@@ -52,8 +52,8 @@ fi
 VENV_DIR="$REPO_ROOT/.venv_sam3"
 PY="$VENV_DIR/bin/python"
 
-if [ -x "$PY" ] && "$PY" -c "import torch, torchvision, numpy; assert numpy.__version__.startswith('1.'); assert torch.cuda.is_available()" 2>/dev/null; then
-    echo "[SAM3 Env] Reusing existing CUDA torch + numpy 1.x in $VENV_DIR (fast incremental patch)."
+if [ -x "$PY" ] && "$PY" -c "import torch, torchvision, numpy; assert numpy.__version__.startswith('1.'); assert torch.version.cuda is not None" 2>/dev/null; then
+    echo "[SAM3 Env] Reusing CUDA-enabled torch + numpy 1.x in $VENV_DIR (fast incremental patch)."
 else
     echo "[SAM3 Env] Building fresh $VENV_DIR (Python 3.12, PyTorch index=$CUDA_TAG)..."
     uv python install 3.12
@@ -61,8 +61,12 @@ else
     uv pip install --python "$PY" --index-url "https://download.pytorch.org/whl/$CUDA_TAG" "$TORCH_SPEC" "$TV_SPEC"
 fi
 
+# Install timm without resolving its generic torch dependency from PyPI. The CUDA
+# PyTorch wheel selected above must remain the one used by this environment.
+uv pip install --python "$PY" --no-deps "timm>=1.0.17"
+
 uv pip install --python "$PY" \
-    "setuptools<75" "numpy==1.26.4" "timm>=1.0.17" "ftfy==6.1.1" "regex" \
+    "setuptools<75" "numpy==1.26.4" "safetensors" "ftfy==6.1.1" "regex" \
     "iopath>=0.1.10" "typing_extensions" "huggingface_hub>=0.26.0" "einops" \
     "pycocotools>=2.0.8" "psutil" "pandas==2.2.3" "scikit-learn" "hydra-core" "omegaconf" "cachetools" \
     "opencv-python-headless==4.11.0.86" "scikit-image==0.25.2" "scipy==1.15.3" \
