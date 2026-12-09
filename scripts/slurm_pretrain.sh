@@ -27,18 +27,19 @@ export OMP_NUM_THREADS=1
 export MKL_NUM_THREADS=1
 export OPENBLAS_NUM_THREADS=1
 export NUMEXPR_NUM_THREADS=1
-export TORCH_HOME="/scratch/$USER/.cache/torch"
-export HF_HOME="/scratch/$USER/.cache/huggingface"
-export WANDB_DIR="/scratch/$USER/.cache/wandb"
-export WANDB_CACHE_DIR="/scratch/$USER/.cache/wandb_cache"
-export MPLCONFIGDIR="/scratch/$USER/.cache/matplotlib"
-mkdir -p "$TORCH_HOME" "$HF_HOME" "$WANDB_DIR" "$WANDB_CACHE_DIR" "$MPLCONFIGDIR"
-
 REPO_ROOT="/home2/$USER/MuseLiDAR"
 mkdir -p "$REPO_ROOT/logs"
 cd "$REPO_ROOT"
 VENV_DIR="${MUSELIDAR_VENV:-$REPO_ROOT/.venv}"
 source "$VENV_DIR/bin/activate"
+
+SCRATCH_BASE=$(bash "$REPO_ROOT/scripts/resolve_scratch_dir.sh")
+export TORCH_HOME="$SCRATCH_BASE/.cache/torch"
+export HF_HOME="$SCRATCH_BASE/.cache/huggingface"
+export WANDB_DIR="$SCRATCH_BASE/.cache/wandb"
+export WANDB_CACHE_DIR="$SCRATCH_BASE/.cache/wandb_cache"
+export MPLCONFIGDIR="$SCRATCH_BASE/.cache/matplotlib"
+mkdir -p "$TORCH_HOME" "$HF_HOME" "$WANDB_DIR" "$WANDB_CACHE_DIR" "$MPLCONFIGDIR"
 
 if ! python -c "from utils.distributed import cli_cuda_preflight; cli_cuda_preflight()"; then
     nvidia-smi 2>&1 || true
@@ -46,7 +47,6 @@ if ! python -c "from utils.distributed import cli_cuda_preflight; cli_cuda_prefl
 fi
 NPROC=$(python -c "import torch; print(torch.cuda.device_count())")
 
-SCRATCH_BASE=$(bash "$REPO_ROOT/scripts/resolve_scratch_dir.sh")
 DATA_DIR="$SCRATCH_BASE/datasets/nuscenes"
 bash "$REPO_ROOT/scripts/stage_nuscenes.sh" "$DATA_DIR"
 
